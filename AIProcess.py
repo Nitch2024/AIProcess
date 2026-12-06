@@ -19,11 +19,50 @@ info = {'python-fu-AIScale-RealSR': {'MenuLabel': 'RealSR', 'dir': "realsr-ncnn-
         'python-fu-AIScale-RealCUGAN': {'MenuLabel': 'RealCUGAN', 'dir': "realcugan-ncnn-vulkan-20220728-windows", 'exe': "realcugan-ncnn-vulkan.exe"},
         'python-fu-AIScale-RealESRGAN': {'MenuLabel': 'RealESRGAN', 'dir': "realesrgan-ncnn-vulkan-v0.2.0-windows", 'exe': "realesrgan-ncnn-vulkan.exe"},
         'python-fu-AIScale-SRMD': {'MenuLabel': 'SRMD', 'dir': "srmd-ncnn-vulkan-20220728-windows", 'exe': "srmd-ncnn-vulkan.exe" },
+        'python-fu-AIScale-Steppe': {'MenuLabel': 'Steppe x2', 'dir': 'Steppe', 'exe': 'sd-cli.exe'},
+        'python-fu-AIScale-Kandinsky': {'MenuLabel': 'Kandinsky ImageSR 2.0', 'dir': 'Kandinsky', 'exe': 'sd-cli.exe'},
         'python-fu-AIDenoise-RealSR': {'MenuLabel': 'RealSR', 'dir': "realsr-ncnn-vulkan-20220728-windows", 'exe': "realsr-ncnn-vulkan.exe"},
         'python-fu-AIDenoise-Waifu2x': {'MenuLabel': 'Waifu2x', 'dir': "waifu2x-ncnn-vulkan-20250504-windows", 'exe': "waifu2x-ncnn-vulkan.exe"},
         'python-fu-AIDenoise-RealCUGAN': {'MenuLabel': 'RealCUGAN', 'dir': "realcugan-ncnn-vulkan-20220728-windows", 'exe': "realcugan-ncnn-vulkan.exe"},
         'python-fu-AIDenoise-RealESRGAN': {'MenuLabel': 'RealESRGAN', 'dir': "realesrgan-ncnn-vulkan-v0.2.0-windows", 'exe': "realesrgan-ncnn-vulkan.exe"},
         'python-fu-AIDenoise-SRMD': {'MenuLabel': 'SRMD', 'dir': "srmd-ncnn-vulkan-20220728-windows", 'exe': "srmd-ncnn-vulkan.exe" }  }
+
+STEPPE_MODELS = {
+    'wan-200m': ('Wan 200M', 'steppe_wan_2_1_200M_1step', 'wan_2.1_vae'),
+    'wan-20m': ('Wan 20M lite', 'steppe_wan_2_1_20M_1step', 'wan_2.1_vae'),
+    'flux2-200m': ('Flux.2 200M', 'steppe_flux_2_200M_1step', 'flux2-vae'),
+    'flux2-20m': ('Flux.2 20M lite', 'steppe_flux_2_20M_1step', 'flux2-vae'),
+}
+KANDINSKY_MODELS = {
+    'q8': ('Q8_0', 'transformer-Q8_0.gguf'),
+    'bf16': ('BF16', 'transformer.safetensors'),
+}
+
+
+def add_choice(procedure, name, label, options, default):
+    choice = Gimp.Choice.new()
+    for index, (key, text) in enumerate(options):
+        choice.add(key, index, text, '')
+    procedure.add_choice_argument(name, label, label, choice, default, GObject.ParamFlags.READWRITE)
+
+
+def diffusion_arguments(model, directory, config):
+    models = os.path.join(directory, 'models')
+    if model == 'python-fu-AIScale-Steppe':
+        _, checkpoint, vae = STEPPE_MODELS[config.get_property('checkpoint')]
+        weights = os.path.join(models, 'steppe', checkpoint + '.safetensors')
+        vae = os.path.join(models, 'vae', vae + '.safetensors')
+        tile = config.get_property('tile-size')
+        options = [] if tile == 'auto' else ['--upscale-tile-size', tile]
+    else:
+        models = os.path.join(models, 'kandinsky_image_sr')
+        _, checkpoint = KANDINSKY_MODELS[config.get_property('checkpoint')]
+        weights = os.path.join(models, checkpoint)
+        vae = os.path.join(models, 'vae.safetensors')
+        options = ['--kandinsky-scale', config.get_property('kandinsky-scale'),
+                   '--kandinsky-creativity', str(config.get_property('creativity'))]
+    return ['-M', 'upscale', '--upscale-model', weights, '--vae', vae, *options], [weights, vae]
+
 
 def commonProcess(model, procedure, run_mode, image, layers, config, data):
     if run_mode == Gimp.RunMode.INTERACTIVE:
@@ -52,25 +91,49 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
             return procedure.new_return_values(Gimp.PDBStatusType.CANCEL, GLib.Error())
         dialog.destroy()
     
+    directory = os.path.join(os.path.dirname(os.path.realpath(__file__)), info[model]['dir'])
+    executable = os.path.join(directory, info[model]['exe'])
+    arguments = [executable]
+    if config.find_property('checkpoint') is not None:
+        options, weights = diffusion_arguments(model, directory, config)
+        missing = [path for path in [executable, *weights] if not os.path.isfile(path)]
+        if missing:
+            error = GLib.Error()
+            error.message = ("Run install-upscalers.ps1 from the AIProcess folder to install:\n"
+                             + "\n".join(missing))
+            return procedure.new_return_values(Gimp.PDBStatusType.EXECUTION_ERROR, error)
+        arguments.extend(options)
+
+    with tempfile.TemporaryDirectory(prefix='aiprocess-') as temporary:
+        try:
+            return process_image(model, procedure, image, config, directory, arguments, temporary)
+        except (OSError, RuntimeError) as failure:
+            error = GLib.Error()
+            error.message = str(failure)
+            return procedure.new_return_values(Gimp.PDBStatusType.EXECUTION_ERROR, error)
+        finally:
+            Gimp.progress_end()
+
+
+def process_image(model, procedure, image, config, directory, arguments, temporary):
     pdb = Gimp.get_pdb()
     Gimp.progress_init("Starting AI processing")
     
     # SAVE IMAGE AS PNG
     Gimp.progress_set_text("Saving image for processing")
-    temp_file = tempfile.mktemp(suffix=".png")
+    temp_file = os.path.join(temporary, 'input.png')
     export_proc = pdb.lookup_procedure('file-png-export')
     cfg = export_proc.create_config()
     cfg.set_property('run-mode', Gimp.RunMode.NONINTERACTIVE)
     cfg.set_property('image', image)
     cfg.set_property('file', Gio.File.new_for_path(temp_file))
-    export_proc.run(cfg)
+    if export_proc.run(cfg).index(0) != Gimp.PDBStatusType.SUCCESS:
+        raise RuntimeError('GIMP could not export the input image.')
     
     # PROCESS PNG
     Gimp.progress_set_text("Processing image")
-    temp_scaled_file = tempfile.mktemp(suffix=".png")
-
-    directory = os.path.join(os.path.dirname(os.path.realpath(__file__)), info[model]["dir"])
-    arguments = [ os.path.join(directory, info[model]["exe"]), "-i", temp_file, "-o", temp_scaled_file ]
+    temp_scaled_file = os.path.join(temporary, 'output.png')
+    arguments.extend(['-i', temp_file, '-o', temp_scaled_file])
     if config.find_property('model') != None:
         if 'ESRGAN' in model:
             arguments += [ "-n", f"{config.get_property('model')}" ]
@@ -83,20 +146,21 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
     if model == 'python-fu-AIDenoise-Waifu2x':
         arguments += [ "-s", "1" ]
         
-    proc = subprocess.Popen( arguments, cwd=directory, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    os.set_blocking(proc.stderr.fileno(), False)
-    allLog = ""
-    while proc.poll() is None:
-        output_line = proc.stderr.readline().decode('utf-8')
-        allLog = allLog + output_line
-        if "%" in output_line:
-            Gimp.progress_set_text(f"{info[model]["MenuLabel"]} progress: {output_line}")
-        time.sleep(0.1)
-    if proc.returncode != 0:
-        os.remove(temp_file)
-        err = GLib.Error()
-        err.message = f"Command: {" ".join(arguments)}\nOutput: {allLog}"
-        return procedure.new_return_values(Gimp.PDBStatusType.EXECUTION_ERROR, err)
+    log_path = os.path.join(temporary, 'process.log')
+    with open(log_path, 'wb') as output, open(log_path, 'rb') as feedback:
+        with subprocess.Popen(arguments, cwd=directory, stdout=output, stderr=subprocess.STDOUT,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as proc:
+            while proc.poll() is None:
+                lines = feedback.read().decode('utf-8', errors='replace').splitlines()
+                progress = next((line for line in reversed(lines) if '%' in line), None)
+                if progress:
+                    Gimp.progress_set_text(f"{info[model]['MenuLabel']} progress: {progress}")
+                time.sleep(0.1)
+        if proc.returncode != 0 or not os.path.isfile(temp_scaled_file):
+            output.seek(0, os.SEEK_END)
+            feedback.seek(max(output.tell() - 8192, 0))
+            log = feedback.read().decode('utf-8', errors='replace')
+            raise RuntimeError(f"{info[model]['MenuLabel']} failed (exit code {proc.returncode}).\n{log}")
 
     # LOAD 
     Gimp.progress_set_text("Loading processed image")
@@ -104,7 +168,10 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
     cfg = load_proc.create_config()
     cfg.set_property('run-mode', Gimp.RunMode.NONINTERACTIVE)
     cfg.set_property('file', Gio.File.new_for_path(temp_scaled_file))
-    new_image = load_proc.run(cfg).index(1)
+    result = load_proc.run(cfg)
+    if result.index(0) != Gimp.PDBStatusType.SUCCESS:
+        raise RuntimeError('GIMP could not load the processed image.')
+    new_image = result.index(1)
 
     # ADD LAYER WITH NEW IMAGE
     Gimp.progress_set_text("Creating layer")
@@ -113,14 +180,16 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
         image.scale(new_image.get_width(), new_image.get_height())
     else:
         new_image.scale(image.get_width(), image.get_height())
-    layerName = f"{info[model]["MenuLabel"]}-{config.get_property('model')}" if config.find_property('model') != None else f"{info[model]["MenuLabel"]}"
+    layerName = info[model]['MenuLabel']
+    if config.find_property('model') is not None:
+        layerName += f"-{config.get_property('model')}"
+    elif config.find_property('checkpoint') is not None:
+        layerName += f"-{config.get_property('checkpoint')}"
     new_layer = Gimp.Layer.new_from_visible(new_image, image, layerName)
     image.insert_layer(new_layer, None, -1)
     
     # DELETE TEMPORARY FILES
     new_image.delete()
-    os.remove(temp_file)
-    os.remove(temp_scaled_file)
 
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 
@@ -134,7 +203,19 @@ class AIProcess(Gimp.PlugIn):
     def do_create_procedure(self, name):
         procedure = Gimp.ImageProcedure.new(self, name, Gimp.PDBProcType.PLUGIN, partial( commonProcess, name ), None)
 
-        if 'RealSR' in name:
+        if name == 'python-fu-AIScale-Steppe':
+            add_choice(procedure, 'checkpoint', 'Model',
+                       [(key, model[0]) for key, model in STEPPE_MODELS.items()], 'wan-200m')
+            add_choice(procedure, 'tile-size', 'Tile size',
+                       [('auto', 'Auto'), ('32', '32'), ('64', '64'), ('128', '128')], 'auto')
+        elif name == 'python-fu-AIScale-Kandinsky':
+            add_choice(procedure, 'checkpoint', 'Model',
+                       [(key, model[0]) for key, model in KANDINSKY_MODELS.items()], 'q8')
+            add_choice(procedure, 'kandinsky-scale', 'Scale',
+                       [('1', 'x1'), ('2', 'x2'), ('4', 'x4')], '4')
+            procedure.add_int_argument('creativity', 'Creativity', 'Detail synthesis strength',
+                                       0, 8, 4, GObject.ParamFlags.READWRITE)
+        elif 'RealSR' in name:
             model_choice = Gimp.Choice.new()
             model_choice.add("DF2K_JPEG", 0, "DF2K_JPEG", "")
             model_choice.add("DF2K", 1, "DF2K", "")

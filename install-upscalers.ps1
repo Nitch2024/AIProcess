@@ -1,0 +1,129 @@
+<#
+.SYNOPSIS
+Installs the Windows x64 Vulkan runtimes and weights for AIProcess in GIMP.
+.EXAMPLE
+.\install-upscalers.ps1
+.EXAMPLE
+.\install-upscalers.ps1 -Upscaler Steppe -SteppeModels wan
+.EXAMPLE
+.\install-upscalers.ps1 -Upscaler Kandinsky -KandinskyModel bf16
+#>
+param(
+    [ValidateSet('Steppe', 'Kandinsky')][string[]]$Upscaler = @('Steppe', 'Kandinsky'),
+    [ValidateSet('wan', 'flux2')][string[]]$SteppeModels = @('wan', 'flux2'),
+    [ValidateSet('q8', 'bf16')][string]$KandinskyModel = 'q8',
+    [switch]$Force
+)
+
+$ErrorActionPreference = 'Stop'
+$hf = 'https://huggingface.co'
+$wan = "$hf/TensorForger/Steppe-Wan2.1/resolve/8dab912655c383d835647f488aaba4bec45aefe1"
+$flux = "$hf/TensorForger/Steppe-Flux.2/resolve/ed6867c62927f79fc6d1d5b3ab0aad33d1e2aa71"
+$wanVae = "$hf/Comfy-Org/Wan_2.1_ComfyUI_repackaged/resolve/d6258323e18f14c60d37899da97ca555f3118259"
+$fluxVae = "$hf/Comfy-Org/flux2-dev/resolve/9630c1b4b6e690497ae0c19bb6b1b35d4ebedcb7"
+$kandinsky = "$hf/kandinskylab/Kandinsky-ImageSR-2.0/resolve/124c46dec91d01085e2f13cb791bb8ca04ff5722"
+$kandinskyGguf = "$hf/kandinskylab/Kandinsky-ImageSR-2.0-GGUF/resolve/a7404c7cee2ea0d3dc216dd181102543dc906f5c"
+
+function Save-Download([string]$Url, [string]$Path, [long]$Size) {
+    if ((Test-Path -LiteralPath $Path -PathType Leaf) -and (Get-Item -LiteralPath $Path).Length -eq $Size) {
+        Write-Host "Already present: $Path"
+        return
+    }
+    New-Item -ItemType Directory -Force -Path (Split-Path $Path) | Out-Null
+    $partial = "$Path.part"
+    $downloaded = if (Test-Path -LiteralPath $partial) { (Get-Item -LiteralPath $partial).Length } else { 0 }
+    if ($downloaded -gt $Size) {
+        Remove-Item -LiteralPath $partial
+        $downloaded = 0
+    }
+    if ($downloaded -lt $Size) {
+        Write-Host "Downloading $(Split-Path $Path -Leaf)"
+        & curl.exe --fail --location --retry 3 --progress-bar --continue-at - --output $partial $Url
+        if ($LASTEXITCODE -ne 0) {
+            throw "Download failed for $Url. Run the installer again to resume."
+        }
+    }
+    if ((Get-Item -LiteralPath $partial).Length -ne $Size) {
+        throw "Unexpected size for $partial. Remove that partial file and retry."
+    }
+    Move-Item -LiteralPath $partial -Destination $Path -Force
+}
+
+function Install-Runtime([string]$Directory, [string]$Repository, [string]$Tag,
+                         [string]$ArchiveName, [long]$Size, [string]$Hash) {
+    $version = Join-Path $Directory 'runtime-version.txt'
+    $runtimeFiles = @('sd-cli.exe', 'msvcp140.dll', 'msvcp140_codecvt_ids.dll',
+                      'vcruntime140.dll', 'vcruntime140_1.dll', 'vcomp140.dll')
+    $missing = $runtimeFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Directory $_) -PathType Leaf) }
+    if (-not $Force -and -not $missing -and (Test-Path -LiteralPath $version) -and
+        (Get-Content -LiteralPath $version -Raw).Trim() -eq $Tag) {
+        Write-Host "Already installed: $Tag"
+        return
+    }
+
+    $url = "https://github.com/Nitch2024/$Repository/releases/download/$Tag/$ArchiveName.zip"
+    $archive = Join-Path $downloads "$ArchiveName.zip"
+    Save-Download $url $archive $Size
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $Hash) {
+        Remove-Item -LiteralPath $archive
+        throw "Checksum mismatch for $ArchiveName.zip. Run the installer again to retry."
+    }
+
+    # Extract beside the archive so a failed extraction can be retried safely.
+    $staging = Join-Path $downloads $ArchiveName
+    if ((Split-Path -Parent ([IO.Path]::GetFullPath($staging))) -ne $downloads) {
+        throw "Unexpected runtime staging path: $staging"
+    }
+    try {
+        Expand-Archive -LiteralPath $archive -DestinationPath $staging -Force
+        $source = Join-Path $staging $ArchiveName
+        foreach ($file in $runtimeFiles) {
+            if (-not (Test-Path -LiteralPath (Join-Path $source $file) -PathType Leaf)) {
+                throw "Missing $file in $ArchiveName.zip."
+            }
+        }
+        New-Item -ItemType Directory -Force -Path $Directory | Out-Null
+        if (Test-Path -LiteralPath $version) { Remove-Item -LiteralPath $version }
+        foreach ($file in ($runtimeFiles + @('LICENSE.txt', 'THIRD_PARTY_NOTICES.txt'))) {
+            Copy-Item -LiteralPath (Join-Path $source $file) -Destination $Directory -Force
+        }
+        Set-Content -LiteralPath $version -Value $Tag -Encoding Ascii
+        Remove-Item -LiteralPath $archive
+    } finally {
+        if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
+    }
+}
+
+$downloads = Join-Path $PSScriptRoot '.upscaler-downloads'
+New-Item -ItemType Directory -Force -Path $downloads | Out-Null
+$lock = [IO.File]::Open((Join-Path $downloads 'install.lock'), 'OpenOrCreate', 'ReadWrite', 'None')
+try {
+    if ($Upscaler -contains 'Steppe') {
+        $root = Join-Path $PSScriptRoot 'Steppe'
+        Install-Runtime $root 'stable-diffusion.cpp-steppe' 'v0.2.0-steppe' 'stable-diffusion.cpp-steppe-362ae4c-win-x64-vulkan' 30240258 '7c07b7f3e27d2af5b3e992bc9459eade740da899ac821aa8fbe8cf6420ca97d2'
+        if ($SteppeModels -contains 'wan') {
+            Save-Download "$wan/steppe_wan_2_1_200M_1step.safetensors" (Join-Path $root 'models/steppe/steppe_wan_2_1_200M_1step.safetensors') 444828864
+            Save-Download "$wan/steppe_wan_2_1_20M_1step.safetensors" (Join-Path $root 'models/steppe/steppe_wan_2_1_20M_1step.safetensors') 39064216
+            Save-Download "$wanVae/split_files/vae/wan_2.1_vae.safetensors" (Join-Path $root 'models/vae/wan_2.1_vae.safetensors') 253815318
+        }
+        if ($SteppeModels -contains 'flux2') {
+            Save-Download "$flux/steppe_flux_2_200M_1step.safetensors" (Join-Path $root 'models/steppe/steppe_flux_2_200M_1step.safetensors') 385123048
+            Save-Download "$flux/steppe_flux_2_20M_1step.safetensors" (Join-Path $root 'models/steppe/steppe_flux_2_20M_1step.safetensors') 40369656
+            Save-Download "$fluxVae/split_files/vae/flux2-vae.safetensors" (Join-Path $root 'models/vae/flux2-vae.safetensors') 336213556
+        }
+    }
+    if ($Upscaler -contains 'Kandinsky') {
+        $root = Join-Path $PSScriptRoot 'Kandinsky'
+        Install-Runtime $root 'stable-diffusion.cpp-kandinsky-sr' 'v0.1.0-kandinsky-sr' 'stable-diffusion.cpp-kandinsky-sr-f2a99ea-win-x64-vulkan' 30212606 '8414503f1abf0ee3460bcb740857ad038669f1014daa93b29ec492cedf8b2d51'
+        $models = Join-Path $root 'models/kandinsky_image_sr'
+        if ($KandinskyModel -eq 'bf16') {
+            Save-Download "$kandinsky/transformer/diffusion_pytorch_model.safetensors" (Join-Path $models 'transformer.safetensors') 7929931224
+        } else {
+            Save-Download "$kandinskyGguf/Kandinsky-ImageSR-2.0-x1-Q8_0.gguf" (Join-Path $models 'transformer-Q8_0.gguf') 4243504000
+        }
+        Save-Download "$kandinsky/vae/diffusion_pytorch_model.safetensors" (Join-Path $models 'vae.safetensors') 167666902
+    }
+    Write-Host 'Done. Open AI Scale under Filters > Cedrick in GIMP.'
+} finally {
+    $lock.Dispose()
+}
