@@ -15,6 +15,8 @@ gi.require_version('GimpUi', '3.0')
 
 from gi.repository import Gimp, GimpUi, GObject, GLib, Gio, Gtk
 
+BEN3_PROCEDURE = 'python-fu-AIMask-BEN3'
+
 info = {'python-fu-AIScale-RealSR': {'MenuLabel': 'RealSR', 'dir': "realsr-ncnn-vulkan-20220728-windows", 'exe': "realsr-ncnn-vulkan.exe"},
         'python-fu-AIScale-Waifu2x': {'MenuLabel': 'Waifu2x', 'dir': "waifu2x-ncnn-vulkan-20250504-windows", 'exe': "waifu2x-ncnn-vulkan.exe"},
         'python-fu-AIScale-RealCUGAN': {'MenuLabel': 'RealCUGAN', 'dir': "realcugan-ncnn-vulkan-20220728-windows", 'exe': "realcugan-ncnn-vulkan.exe"},
@@ -22,6 +24,7 @@ info = {'python-fu-AIScale-RealSR': {'MenuLabel': 'RealSR', 'dir': "realsr-ncnn-
         'python-fu-AIScale-SRMD': {'MenuLabel': 'SRMD', 'dir': "srmd-ncnn-vulkan-20220728-windows", 'exe': "srmd-ncnn-vulkan.exe" },
         'python-fu-AIScale-Steppe': {'MenuLabel': 'Steppe x2', 'dir': 'Steppe', 'exe': 'sd-cli.exe'},
         'python-fu-AIScale-Kandinsky': {'MenuLabel': 'Kandinsky ImageSR 2.0', 'dir': 'Kandinsky', 'exe': 'sd-cli.exe'},
+        BEN3_PROCEDURE: {'MenuLabel': 'BEN3', 'dir': 'BEN3', 'exe': 'sd-cli.exe'},
         'python-fu-AIDenoise-RealSR': {'MenuLabel': 'RealSR', 'dir': "realsr-ncnn-vulkan-20220728-windows", 'exe': "realsr-ncnn-vulkan.exe"},
         'python-fu-AIDenoise-Waifu2x': {'MenuLabel': 'Waifu2x', 'dir': "waifu2x-ncnn-vulkan-20250504-windows", 'exe': "waifu2x-ncnn-vulkan.exe"},
         'python-fu-AIDenoise-RealCUGAN': {'MenuLabel': 'RealCUGAN', 'dir': "realcugan-ncnn-vulkan-20220728-windows", 'exe': "realcugan-ncnn-vulkan.exe"},
@@ -247,7 +250,7 @@ def fill_upscale_dialog(dialog, config, backend, directory):
 def commonProcess(model, procedure, run_mode, image, layers, config, data):
     directory = os.path.join(os.path.dirname(os.path.realpath(__file__)), info[model]['dir'])
     upscale = model.startswith('python-fu-AIScale-')
-    if run_mode == Gimp.RunMode.INTERACTIVE:
+    if run_mode == Gimp.RunMode.INTERACTIVE and model != BEN3_PROCEDURE:
         GimpUi.init(model)
         dialog = GimpUi.ProcedureDialog.new(procedure, config)
         if not upscale and config.find_property('model') is not None:
@@ -283,12 +286,16 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
     executable = os.path.join(directory, info[model]['exe'])
     arguments = [executable]
     if info[model]['exe'] == 'sd-cli.exe':
-        options, weights = diffusion_arguments(model, directory, config)
+        if model == BEN3_PROCEDURE:
+            weights = [os.path.join(directory, 'models', 'matting', 'ben3.pth')]
+            options = ['-M', 'remove_bg', '-m', weights[0]]
+        else:
+            options, weights = diffusion_arguments(model, directory, config)
         missing = [path for path in [executable, *weights] if not os.path.isfile(path)]
         if missing:
             error = GLib.Error()
-            error.message = ("Run install-upscalers.ps1 from the AIProcess folder to install:\n"
-                             + "\n".join(missing))
+            installer = 'install-upscalers.ps1 -BEN3' if model == BEN3_PROCEDURE else 'install-upscalers.ps1'
+            error.message = f"Run {installer} from the AIProcess folder to install:\n" + "\n".join(missing)
             return procedure.new_return_values(Gimp.PDBStatusType.EXECUTION_ERROR, error)
         arguments.extend(options)
 
@@ -319,7 +326,9 @@ def process_image(model, procedure, image, config, directory, arguments, tempora
         raise RuntimeError('GIMP could not export the input image.')
     
     # PROCESS PNG
-    Gimp.progress_init(f"{info[model]['MenuLabel']}: Starting upscaler")
+    masking = model == BEN3_PROCEDURE
+    operation = 'Masking foreground' if masking else 'Processing image'
+    Gimp.progress_init(f"{info[model]['MenuLabel']}: {operation}")
     Gimp.progress_update(0.08)
     temp_scaled_file = os.path.join(temporary, 'output.png')
     arguments.extend(['-i', temp_file, '-o', temp_scaled_file])
@@ -346,6 +355,8 @@ def process_image(model, procedure, image, config, directory, arguments, tempora
                 update = progress.feed(feedback.read())
                 if update is not None:
                     fraction, label = update
+                    if masking and label != 'Loading model weights':
+                        label = operation
                     Gimp.progress_set_text(f"{info[model]['MenuLabel']}: {label}")
                     Gimp.progress_update(fraction)
                 time.sleep(0.1)
@@ -367,6 +378,14 @@ def process_image(model, procedure, image, config, directory, arguments, tempora
         raise RuntimeError('GIMP could not load the processed image.')
     new_image = result.index(1)
 
+    if masking:
+        try:
+            add_foreground_mask(image, new_image)
+        finally:
+            new_image.delete()
+        Gimp.progress_update(1.0)
+        return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+
     # ADD LAYER WITH NEW IMAGE
     Gimp.progress_set_text("Creating layer")
     Gimp.context_set_interpolation(3)
@@ -387,6 +406,27 @@ def process_image(model, procedure, image, config, directory, arguments, tempora
     Gimp.progress_update(1.0)
 
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+
+def add_foreground_mask(image, cutout):
+    if (cutout.get_width(), cutout.get_height()) != (image.get_width(), image.get_height()):
+        raise RuntimeError('BEN3 returned a cutout with unexpected dimensions.')
+    source = cutout.get_layers()[0]
+    if not source.has_alpha():
+        raise RuntimeError('BEN3 returned a cutout without an alpha channel.')
+
+    layer = Gimp.Layer.new_from_drawable(source, image)
+    layer.set_name('BEN3 Foreground')
+    image.undo_group_start()
+    try:
+        if not image.insert_layer(layer, None, 0):
+            raise RuntimeError('GIMP could not insert the BEN3 foreground layer.')
+        mask = layer.create_mask(Gimp.AddMaskType.ALPHA_TRANSFER)
+        if mask is None or not layer.add_mask(mask):
+            image.remove_layer(layer)
+            raise RuntimeError('GIMP could not attach the BEN3 layer mask.')
+    finally:
+        image.undo_group_end()
+
 
 class AIProcess(Gimp.PlugIn):
     def do_set_i18n(self, procname):
@@ -428,12 +468,16 @@ class AIProcess(Gimp.PlugIn):
 
         #COMMON
         procedure.set_menu_label(info[name]["MenuLabel"])
-        if "scale" in name.lower():
+        if name == BEN3_PROCEDURE:
+            procedure.add_menu_path("<Image>/Filters/Cedrick/Mask/")
+        elif "scale" in name.lower():
             procedure.add_menu_path("<Image>/Filters/Cedrick/AI Scale/")
         else:
             procedure.add_menu_path("<Image>/Filters/Cedrick/AI Denoise/")
         procedure.set_image_types("*")
-        procedure.set_documentation("Change the size of the image content with AI algorithms", globals()["__doc__"], name)
+        description = ("Create an editable foreground layer mask with BEN3" if name == BEN3_PROCEDURE
+                       else "Change the size of the image content with AI algorithms")
+        procedure.set_documentation(description, globals()["__doc__"], name)
         procedure.set_attribution("Cedrick Collomb", "MIT License", "2025")
         
         return procedure

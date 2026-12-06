@@ -12,6 +12,8 @@ Gimp 3.0 python plugin to run external local AI processing tools and filters
 - [Steppe by TensorForger](https://github.com/TensorForger/ComfyUI-Steppe) for 2× upscaling with Wan 2.1 or Flux.2.
 - [Kandinsky ImageSR 2.0](https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0) for 1× restoration and 2× or 4× upscaling with adjustable creativity.
 
+- [BEN3 by Prama LLC](https://github.com/PramaLLC/BEN3) for foreground masking, powered by [stable-diffusion.cpp-ben3](https://github.com/Nitch2024/stable-diffusion.cpp-ben3).
+
 # Install
 1. Create a folder called AIProcess placed inside the Gimp plugins folder (%appdata%\GIMP\3.0\plug-ins)
 2. Copy all the files and folders into the AIProcess folder
@@ -32,9 +34,17 @@ Gimp 3.0 python plugin to run external local AI processing tools and filters
 
    If your PowerShell policy blocks direct invocation, pass the options after the script path in the first command. Select an installed Steppe model in its filter dialog. Steppe defaults to Wan 200M. Kandinsky uses Q8_0.
 
-4. Run or restart GIMP
+4. To install BEN3 on its own (about 500 MB), run:
+
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-upscalers.ps1 -BEN3
+   ```
+
+5. Run or restart GIMP
 
 # Usage
 1. Open an image
 2. Go to **Filters → Cedrick → AI Scale** and pick **Steppe x2**, **Kandinsky ImageSR 2.0**, or another upscaler. Denoisers are under **AI Denoise**.
 3. Choose a scale, then choose one of the installed models for that scale. Set any remaining options and click OK.
+
+For background masking, choose **Filters → Cedrick → Mask → BEN3**. BEN3 processes the visible composite and adds a **BEN3 Foreground** layer with an editable layer mask. Hide the original layers to see the cutout on transparency.

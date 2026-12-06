@@ -7,14 +7,20 @@ Installs the Windows x64 Vulkan runtimes and weights for AIProcess in GIMP.
 .\install-upscalers.ps1 -Upscaler Steppe -SteppeModels wan
 .EXAMPLE
 .\install-upscalers.ps1 -Upscaler Kandinsky
+.EXAMPLE
+.\install-upscalers.ps1 -BEN3
 #>
 param(
     [ValidateSet('Steppe', 'Kandinsky')][string[]]$Upscaler = @('Steppe', 'Kandinsky'),
     [ValidateSet('wan', 'flux2')][string[]]$SteppeModels = @('wan', 'flux2'),
+    [switch]$BEN3,
     [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
+if ($BEN3 -and -not $PSBoundParameters.ContainsKey('Upscaler')) {
+    $Upscaler = @()
+}
 $hf = 'https://huggingface.co'
 $wan = "$hf/TensorForger/Steppe-Wan2.1/resolve/8dab912655c383d835647f488aaba4bec45aefe1"
 $flux = "$hf/TensorForger/Steppe-Flux.2/resolve/ed6867c62927f79fc6d1d5b3ab0aad33d1e2aa71"
@@ -118,7 +124,13 @@ try {
         Save-Download "$kandinskyGguf/Kandinsky-ImageSR-2.0-x1-Q8_0.gguf" (Join-Path $models 'transformer-Q8_0.gguf') 4243504000
         Save-Download "$kandinsky/vae/diffusion_pytorch_model.safetensors" (Join-Path $models 'vae.safetensors') 167666902
     }
-    Write-Host 'Done. Open AI Scale under Filters > Cedrick in GIMP.'
+    if ($BEN3) {
+        $root = Join-Path $PSScriptRoot 'BEN3'
+        Install-Runtime $root 'stable-diffusion.cpp-ben3' 'v0.1.0-ben3' 'stable-diffusion.cpp-ben3-757a0be-win-x64-vulkan' 31805302 '101e5cab8cbc5055aa7dd63b1cce86b6e802ce6d09dc4721f8f8ff6a892df738'
+        $model = "$hf/PramaLLC/BEN3/resolve/7b3e49e2b12e5ea3fc18ca52a410dc9fe3e9f538/ben3.pth"
+        Save-Download $model (Join-Path $root 'models/matting/ben3.pth') 464534494
+    }
+    Write-Host 'Done. Open Filters > Cedrick in GIMP.'
 } finally {
     $lock.Dispose()
 }
