@@ -34,6 +34,23 @@ STEPPE_MODELS = {
     'flux2-200m': ('Flux.2 200M', 'steppe_flux_2_200M_1step', 'flux2-vae'),
     'flux2-20m': ('Flux.2 20M lite', 'steppe_flux_2_20M_1step', 'flux2-vae'),
 }
+NCNN_MODELS = {
+    'RealSR': ('DF2K_JPEG', 'DF2K'),
+    'Waifu2x': ('cunet', 'upconv_7_anime_style_art_rgb', 'upconv_7_photo'),
+    'RealCUGAN': ('se', 'pro', 'nose'),
+    'RealESRGAN': ('realesr-animevideov3', 'realesrgan-x4plus', 'realesrgan-x4plus-anime',
+                  'AnimeSharp-4x', 'RealESRGAN_General_x4_v3', 'UltraSharp-4x'),
+}
+UPSCALE_SCALES = {
+    'RealSR': (4,),
+    'Waifu2x': (2, 4, 8, 16, 32),
+    'RealCUGAN': (2, 3, 4),
+    'RealESRGAN': (2, 3, 4),
+    'SRMD': (2, 3, 4),
+    'Steppe': (2,),
+    'Kandinsky': (1, 2, 4),
+}
+
 SD_PROGRESS = re.compile(r'^\s*\|([#=> ]*)\|\s*(\d+)\s*/\s*(\d+)')
 NCNN_PROGRESS = re.compile(r'^\s*(\d+(?:\.\d+)?)%\s*$')
 LINE_END = re.compile(rb'[\r\n]')
@@ -98,51 +115,168 @@ def add_choice(procedure, name, label, options, default):
     procedure.add_choice_argument(name, label, label, choice, default, GObject.ParamFlags.READWRITE)
 
 
+def diffusion_weights(backend, checkpoint=None):
+    if backend == 'Steppe':
+        _, weights, vae = STEPPE_MODELS[checkpoint]
+        return (f'models/steppe/{weights}.safetensors', f'models/vae/{vae}.safetensors')
+    return ('models/kandinsky_image_sr/transformer-Q8_0.gguf',
+            'models/kandinsky_image_sr/vae.safetensors')
+
+
 def diffusion_arguments(model, directory, config):
-    models = os.path.join(directory, 'models')
-    if model == 'python-fu-AIScale-Steppe':
-        _, checkpoint, vae = STEPPE_MODELS[config.get_property('checkpoint')]
-        weights = os.path.join(models, 'steppe', checkpoint + '.safetensors')
-        vae = os.path.join(models, 'vae', vae + '.safetensors')
+    backend = model.rsplit('-', 1)[-1]
+    if backend == 'Steppe':
+        files = diffusion_weights(backend, config.get_property('checkpoint'))
         tile = config.get_property('tile-size')
         options = [] if tile == 'auto' else ['--upscale-tile-size', tile]
     else:
-        models = os.path.join(models, 'kandinsky_image_sr')
-        weights = os.path.join(models, 'transformer-Q8_0.gguf')
-        vae = os.path.join(models, 'vae.safetensors')
+        files = diffusion_weights(backend)
         options = ['--kandinsky-scale', config.get_property('kandinsky-scale'),
                    '--kandinsky-creativity', str(config.get_property('creativity'))]
+    weights, vae = [os.path.join(directory, path) for path in files]
     return ['-M', 'upscale', '--upscale-model', weights, '--vae', vae, *options], [weights, vae]
 
 
+def installed_models(backend, directory, scale):
+    if backend == 'Steppe':
+        candidates = [(key, values[0], diffusion_weights(backend, key))
+                      for key, values in STEPPE_MODELS.items()]
+    elif backend == 'Kandinsky':
+        candidates = [('q8', 'Q8_0', diffusion_weights(backend))]
+    else:
+        models = NCNN_MODELS.get(backend, ('SRMD',))
+        if backend == 'RealESRGAN':
+            # Only AnimeVideo has native x2/x3 weights.
+            if scale != 4:
+                models = models[:1]
+            paths = [f'models/{key}-x{scale}' if key == models[0] else f'models/{key}'
+                     for key in models]
+        elif backend == 'RealCUGAN':
+            paths = [f'models-{key}/up{scale}x-no-denoise' for key in models]
+        elif backend == 'RealSR':
+            paths = [f'models-{key}/x4' for key in models]
+        elif backend == 'Waifu2x':
+            # Waifu2x uses its x2 weights for each pass at larger power-of-two scales.
+            paths = [f'models-{key}/scale2.0x_model' for key in models]
+        else:
+            paths = [f'models-srmd/srmdnf_x{scale}']
+        candidates = [(key, key, (path + '.param', path + '.bin'))
+                      for key, path in zip(models, paths)]
+    return [(key, label) for key, label, files in candidates
+            if all(os.path.isfile(os.path.join(directory, file)) for file in files)]
+
+
+def fill_upscale_dialog(dialog, config, backend, directory):
+    available = {scale: installed_models(backend, directory, scale) for scale in UPSCALE_SCALES[backend]}
+    scales = [scale for scale, models in available.items() if models] or list(available)
+    scale_property = {'Kandinsky': 'kandinsky-scale', 'Waifu2x': 'waifu-scale'}.get(backend, 'scale')
+    model_property = 'checkpoint' if backend == 'Steppe' else 'model'
+
+    has_scale = config.find_property(scale_property) is not None
+    has_model = config.find_property(model_property) is not None
+
+    grid = Gtk.Grid(column_spacing=12, row_spacing=6, margin_start=12, margin_end=12, margin_bottom=6)
+    scale_combo = Gtk.ComboBoxText(hexpand=True)
+    model_combo = Gtk.ComboBoxText(hexpand=True)
+    for row, (label, combo) in enumerate((('Scale', scale_combo), ('Model', model_combo))):
+        caption = Gtk.Label.new_with_mnemonic('_' + label)
+        caption.set_xalign(0)
+        caption.set_mnemonic_widget(combo)
+        grid.attach(caption, 0, row, 1, 1)
+        grid.attach(combo, 1, row, 1, 1)
+    for scale in scales:
+        scale_combo.append(str(scale), f'x{scale}')
+
+    def select_models(combo):
+        models = available[int(combo.get_active_id())]
+        selected = config.get_property(model_property) if has_model else None
+        model_combo.remove_all()
+        for key, label in models:
+            model_combo.append(key, label)
+        if models:
+            if not selected or not model_combo.set_active_id(selected):
+                model_combo.set_active(0)
+        else:
+            model_combo.append('', 'No installed model')
+            model_combo.set_active(0)
+        model_combo.set_sensitive(bool(models))
+        dialog.set_response_sensitive(Gtk.ResponseType.OK, bool(models))
+
+    def sync_scale(*_):
+        scale = scales[0]
+        if has_scale:
+            value = config.get_property(scale_property)
+            scale = value + 2 if scale_property == 'scale' else int(value)
+        scale_combo.set_active_id(str(scale if scale in scales else scales[0]))
+
+    def change_scale(combo):
+        if has_scale:
+            value = combo.get_active_id()
+            config.set_property(scale_property, int(value) - 2 if scale_property == 'scale' else value)
+        select_models(combo)
+
+    def change_model(combo):
+        value = combo.get_active_id()
+        if has_model and value and value != config.get_property(model_property):
+            config.set_property(model_property, value)
+
+    scale_combo.connect('changed', change_scale)
+    sync_scale()
+    model_combo.connect('changed', change_model)
+    config_handlers = []
+    if has_scale:
+        config_handlers.append(config.connect(f'notify::{scale_property}', sync_scale))
+    if has_model:
+        config_handlers.append(config.connect(
+            f'notify::{model_property}', lambda *_: model_combo.set_active_id(config.get_property(model_property))))
+    def disconnect_config(*_):
+        for handler in config_handlers:
+            config.disconnect(handler)
+
+    dialog.connect('destroy', disconnect_config)
+
+    content = dialog.get_content_area()
+    content.pack_start(grid, False, False, 0)
+    content.reorder_child(grid, 0)
+    grid.show_all()
+    return scale_combo, model_combo, scale_property, model_property
+
+
 def commonProcess(model, procedure, run_mode, image, layers, config, data):
+    directory = os.path.join(os.path.dirname(os.path.realpath(__file__)), info[model]['dir'])
+    upscale = model.startswith('python-fu-AIScale-')
     if run_mode == Gimp.RunMode.INTERACTIVE:
         GimpUi.init(model)
         dialog = GimpUi.ProcedureDialog.new(procedure, config)
-        if config.find_property('model') != None:
+        if not upscale and config.find_property('model') is not None:
             radio_frame = dialog.get_widget("model", GimpUi.IntRadioFrame)
             radio_frame.get_children()[0].set_orientation(Gtk.Orientation.HORIZONTAL)
-        if config.find_property('noise') != None:
-            if 'SRMD' in model:
-                storeNoise = GimpUi.IntStore.new(["Off", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10" ])
-            else:
-                storeNoise = GimpUi.IntStore.new(["Off", "0", "1", "2", "3"])
-            widgetNoise = dialog.get_int_radio("noise", storeNoise)
-            widgetNoise.get_children()[0].set_orientation(Gtk.Orientation.HORIZONTAL)
-            widgetNoise.show()
-        if config.find_property('scale') != None:
-            storeScale = GimpUi.IntStore.new([ "x2", "x3", "x4" ])
-            widgetScale = dialog.get_int_radio("scale", storeScale)
-            widgetScale.get_children()[0].set_orientation(Gtk.Orientation.HORIZONTAL)
-            widgetScale.show()
-        dialog.fill(None)
-        dialog.set_position(Gtk.WindowPosition.CENTER)        
+        if config.find_property('noise') is not None:
+            values = range(11) if 'SRMD' in model else range(4)
+            store_noise = GimpUi.IntStore.new(['Off', *map(str, values)])
+            widget_noise = dialog.get_int_radio('noise', store_noise)
+            widget_noise.get_children()[0].set_orientation(Gtk.Orientation.HORIZONTAL)
+            widget_noise.show()
+        if upscale:
+            extra_options = [key for key in ('noise', 'tile-size', 'creativity') if config.find_property(key)]
+            if extra_options:
+                dialog.fill(extra_options)
+            scale_combo, model_combo, scale_property, model_property = fill_upscale_dialog(
+                dialog, config, model.rsplit('-', 1)[-1], directory)
+        else:
+            dialog.fill(None)
+        dialog.set_position(Gtk.WindowPosition.CENTER)
         if not dialog.run():
             dialog.destroy()
             return procedure.new_return_values(Gimp.PDBStatusType.CANCEL, GLib.Error())
+        if upscale:
+            if config.find_property(scale_property) is not None:
+                value = scale_combo.get_active_id()
+                config.set_property(scale_property, int(value) - 2 if scale_property == 'scale' else value)
+            if config.find_property(model_property) is not None:
+                config.set_property(model_property, model_combo.get_active_id())
         dialog.destroy()
-    
-    directory = os.path.join(os.path.dirname(os.path.realpath(__file__)), info[model]['dir'])
+
     executable = os.path.join(directory, info[model]['exe'])
     arguments = [executable]
     if info[model]['exe'] == 'sd-cli.exe':
@@ -195,6 +329,8 @@ def process_image(model, procedure, image, config, directory, arguments, tempora
         arguments += [ "-n", f"{config.get_property('noise')-1}" ] # CONVERT 0 TO n INTO -1 TO n-1
     if config.find_property('scale') != None:
         arguments += [ "-s", f"{config.get_property('scale')+2}" ] # CONVERT 0 TO 2 INTO 2 TO 4
+    if config.find_property('waifu-scale') is not None:
+        arguments.extend(['-s', config.get_property('waifu-scale')])
     if model == 'python-fu-AIDenoise-Waifu2x':
         arguments += [ "-s", "1" ]
         
@@ -269,43 +405,21 @@ class AIProcess(Gimp.PlugIn):
                        [('1', 'x1'), ('2', 'x2'), ('4', 'x4')], '4')
             procedure.add_int_argument('creativity', 'Creativity', 'Detail synthesis strength',
                                        0, 8, 4, GObject.ParamFlags.READWRITE)
-        elif 'RealSR' in name:
-            model_choice = Gimp.Choice.new()
-            model_choice.add("DF2K_JPEG", 0, "DF2K_JPEG", "")
-            model_choice.add("DF2K", 1, "DF2K", "")
-            procedure.add_choice_argument ("model", "Model", "Model", model_choice, "DF2K_JPEG", GObject.ParamFlags.READWRITE)
-        elif 'Waifu2x' in name:
-            model_choice = Gimp.Choice.new()
-            model_choice.add("cunet", 0, "cunet", "")
-            model_choice.add("upconv_7_anime_style_art_rgb", 1, "upconv_7_anime_style_art_rgb", "")
-            model_choice.add("upconv_7_photo", 2, "upconv_7_photo", "")
-            procedure.add_choice_argument ("model", "Model", "Model", model_choice, "cunet", GObject.ParamFlags.READWRITE)
-            procedure.add_int_argument("noise", "Noise", "Noise", 0, 4, 0, GObject.ParamFlags.READWRITE)
-        elif 'CUGAN' in name:
-            model_choice = Gimp.Choice.new()
-            model_choice.add("se", 0, "se", "")
-            model_choice.add("pro", 1, "pro", "")
-            model_choice.add("nose", 2, "nose", "")
-            procedure.add_choice_argument ("model", "Model", "Model", model_choice, "se", GObject.ParamFlags.READWRITE)
-            procedure.add_int_argument("noise", "Noise", "Noise", 0, 4, 0, GObject.ParamFlags.READWRITE)
-            if "scale" in name.lower():
-                procedure.add_int_argument("scale", "Scale", "Scale", 0, 2, 0, GObject.ParamFlags.READWRITE)
-        elif 'ESRGAN' in name:
-            model_choice = Gimp.Choice.new()
-            model_choice.add("realesr-animevideov3", 0, "realesr-animevideov3", "")
-            model_choice.add("realesrgan-x4plus", 1, "realesrgan-x4plus", "")
-            model_choice.add("realesrgan-x4plus-anime", 2, "realesrgan-x4plus-anime", "")
-            model_choice.add("AnimeSharp-4x", 3, "AnimeSharp-4x", "")
-            model_choice.add("RealESRGAN_General_x4_v3", 4, "RealESRGAN_General_x4_v3", "")
-            model_choice.add("UltraSharp-4x", 5, "UltraSharp-4x", "")
-            procedure.add_choice_argument ("model", "Model", "Model", model_choice, "realesr-animevideov3", GObject.ParamFlags.READWRITE)
-            if "scale" in name.lower():
-                procedure.add_int_argument("scale", "Scale", "Scale", 0, 2, 0, GObject.ParamFlags.READWRITE)
-        elif 'SRMD' in name:
-            procedure.add_int_argument("noise", "Noise", "Noise", 0, 11, 0, GObject.ParamFlags.READWRITE)
-            if "scale" in name.lower():
-                procedure.add_int_argument("scale", "Scale", "Scale", 0, 2, 0, GObject.ParamFlags.READWRITE)
-                               
+        else:
+            backend = name.rsplit('-', 1)[-1]
+            models = NCNN_MODELS.get(backend)
+            if models:
+                add_choice(procedure, 'model', 'Model', [(key, key) for key in models], models[0])
+            if backend in ('Waifu2x', 'RealCUGAN', 'SRMD'):
+                maximum = 11 if backend == 'SRMD' else 4
+                procedure.add_int_argument('noise', 'Noise', 'Noise', 0, maximum, 0, GObject.ParamFlags.READWRITE)
+            if name.startswith('python-fu-AIScale-'):
+                if backend in ('RealCUGAN', 'RealESRGAN', 'SRMD'):
+                    procedure.add_int_argument('scale', 'Scale', 'Scale', 0, 2, 0, GObject.ParamFlags.READWRITE)
+                elif backend == 'Waifu2x':
+                    add_choice(procedure, 'waifu-scale', 'Scale',
+                               [(str(scale), f'x{scale}') for scale in UPSCALE_SCALES[backend]], '2')
+
         #COMMON
         procedure.set_menu_label(info[name]["MenuLabel"])
         if "scale" in name.lower():

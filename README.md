@@ -37,4 +37,4 @@ Gimp 3.0 python plugin to run external local AI processing tools and filters
 # Usage
 1. Open an image
 2. Go to **Filters → Cedrick → AI Scale** and pick **Steppe x2**, **Kandinsky ImageSR 2.0**, or another upscaler. Denoisers are under **AI Denoise**.
-3. Change the options as desired and click Ok
+3. Choose a scale, then choose one of the installed models for that scale. Set any remaining options and click OK.
