@@ -3,6 +3,7 @@
 
 import sys
 import os
+import re
 import tempfile
 import subprocess
 import time
@@ -33,10 +34,61 @@ STEPPE_MODELS = {
     'flux2-200m': ('Flux.2 200M', 'steppe_flux_2_200M_1step', 'flux2-vae'),
     'flux2-20m': ('Flux.2 20M lite', 'steppe_flux_2_20M_1step', 'flux2-vae'),
 }
-KANDINSKY_MODELS = {
-    'q8': ('Q8_0', 'transformer-Q8_0.gguf'),
-    'bf16': ('BF16', 'transformer.safetensors'),
-}
+SD_PROGRESS = re.compile(r'^\s*\|([#=> ]*)\|\s*(\d+)\s*/\s*(\d+)')
+NCNN_PROGRESS = re.compile(r'^\s*(\d+(?:\.\d+)?)%\s*$')
+LINE_END = re.compile(rb'[\r\n]')
+
+
+class UpscaleProgress:
+    def __init__(self, diffusion):
+        self.diffusion = diffusion
+        self.fraction = 0.08
+        self.compute_stage = 0
+        self.in_compute_stage = False
+        self.pending = b''
+
+    def feed(self, chunk):
+        # Both runtimes redraw their console lines with carriage returns.
+        *lines, self.pending = LINE_END.split(self.pending + chunk)
+        latest = None
+        for raw in lines:
+            if not raw:
+                continue
+            line = raw.decode('utf-8', errors='replace').replace('\x1b[K', '')
+            update = self.parse(line)
+            if update is not None:
+                latest = update
+        return latest
+
+    def parse(self, line):
+        if not self.diffusion:
+            match = NCNN_PROGRESS.match(line)
+            if match is None:
+                return None
+            percent = min(float(match[1]), 100)
+            start, end = 0.08, 0.97
+            ratio = percent / 100
+            label = f'Upscaling ({percent:.0f}%)'
+        else:
+            match = SD_PROGRESS.match(line)
+            if match is None:
+                if line.startswith('[I]'):
+                    self.in_compute_stage = False
+                return None
+            bar, count, total = match[1], int(match[2]), int(match[3])
+            ratio = min(count / max(total, 1), 1)
+            if '#' in bar:
+                start, end = (0.08, 0.18) if self.compute_stage == 0 else (0.30, 0.38)
+                label = 'Loading model weights'
+            else:
+                if not self.in_compute_stage:
+                    self.compute_stage += 1
+                self.in_compute_stage = count < total
+                start, end = (0.18, 0.30) if self.compute_stage == 1 else (0.38, 0.97)
+                phase = 'Encoding image' if self.compute_stage == 1 else 'Upscaling image'
+                label = f'{phase} ({count}/{total})'
+        self.fraction = max(self.fraction, start + (end - start) * ratio)
+        return self.fraction, label
 
 
 def add_choice(procedure, name, label, options, default):
@@ -56,8 +108,7 @@ def diffusion_arguments(model, directory, config):
         options = [] if tile == 'auto' else ['--upscale-tile-size', tile]
     else:
         models = os.path.join(models, 'kandinsky_image_sr')
-        _, checkpoint = KANDINSKY_MODELS[config.get_property('checkpoint')]
-        weights = os.path.join(models, checkpoint)
+        weights = os.path.join(models, 'transformer-Q8_0.gguf')
         vae = os.path.join(models, 'vae.safetensors')
         options = ['--kandinsky-scale', config.get_property('kandinsky-scale'),
                    '--kandinsky-creativity', str(config.get_property('creativity'))]
@@ -94,7 +145,7 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
     directory = os.path.join(os.path.dirname(os.path.realpath(__file__)), info[model]['dir'])
     executable = os.path.join(directory, info[model]['exe'])
     arguments = [executable]
-    if config.find_property('checkpoint') is not None:
+    if info[model]['exe'] == 'sd-cli.exe':
         options, weights = diffusion_arguments(model, directory, config)
         missing = [path for path in [executable, *weights] if not os.path.isfile(path)]
         if missing:
@@ -131,7 +182,8 @@ def process_image(model, procedure, image, config, directory, arguments, tempora
         raise RuntimeError('GIMP could not export the input image.')
     
     # PROCESS PNG
-    Gimp.progress_set_text("Processing image")
+    Gimp.progress_init(f"{info[model]['MenuLabel']}: Starting upscaler")
+    Gimp.progress_update(0.08)
     temp_scaled_file = os.path.join(temporary, 'output.png')
     arguments.extend(['-i', temp_file, '-o', temp_scaled_file])
     if config.find_property('model') != None:
@@ -146,15 +198,17 @@ def process_image(model, procedure, image, config, directory, arguments, tempora
     if model == 'python-fu-AIDenoise-Waifu2x':
         arguments += [ "-s", "1" ]
         
+    progress = UpscaleProgress(info[model]['exe'] == 'sd-cli.exe')
     log_path = os.path.join(temporary, 'process.log')
     with open(log_path, 'wb') as output, open(log_path, 'rb') as feedback:
         with subprocess.Popen(arguments, cwd=directory, stdout=output, stderr=subprocess.STDOUT,
                               creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as proc:
             while proc.poll() is None:
-                lines = feedback.read().decode('utf-8', errors='replace').splitlines()
-                progress = next((line for line in reversed(lines) if '%' in line), None)
-                if progress:
-                    Gimp.progress_set_text(f"{info[model]['MenuLabel']} progress: {progress}")
+                update = progress.feed(feedback.read())
+                if update is not None:
+                    fraction, label = update
+                    Gimp.progress_set_text(f"{info[model]['MenuLabel']}: {label}")
+                    Gimp.progress_update(fraction)
                 time.sleep(0.1)
         if proc.returncode != 0 or not os.path.isfile(temp_scaled_file):
             output.seek(0, os.SEEK_END)
@@ -164,6 +218,7 @@ def process_image(model, procedure, image, config, directory, arguments, tempora
 
     # LOAD 
     Gimp.progress_set_text("Loading processed image")
+    Gimp.progress_update(0.98)
     load_proc = pdb.lookup_procedure('file-png-load')
     cfg = load_proc.create_config()
     cfg.set_property('run-mode', Gimp.RunMode.NONINTERACTIVE)
@@ -190,6 +245,7 @@ def process_image(model, procedure, image, config, directory, arguments, tempora
     
     # DELETE TEMPORARY FILES
     new_image.delete()
+    Gimp.progress_update(1.0)
 
     return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
 
@@ -209,8 +265,6 @@ class AIProcess(Gimp.PlugIn):
             add_choice(procedure, 'tile-size', 'Tile size',
                        [('auto', 'Auto'), ('32', '32'), ('64', '64'), ('128', '128')], 'auto')
         elif name == 'python-fu-AIScale-Kandinsky':
-            add_choice(procedure, 'checkpoint', 'Model',
-                       [(key, model[0]) for key, model in KANDINSKY_MODELS.items()], 'q8')
             add_choice(procedure, 'kandinsky-scale', 'Scale',
                        [('1', 'x1'), ('2', 'x2'), ('4', 'x4')], '4')
             procedure.add_int_argument('creativity', 'Creativity', 'Detail synthesis strength',

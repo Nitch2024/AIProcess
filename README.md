@@ -23,15 +23,14 @@ Gimp 3.0 python plugin to run external local AI processing tools and filters
 
    The installer puts the Windows x64 Vulkan runtimes and weights beside `AIProcess.py`. The default download is about 6 GB and includes Wan, Flux.2, and Kandinsky Q8_0. Run the same command again to resume interrupted downloads. Complete files are skipped. You need a Vulkan-capable GPU with current drivers.
 
-   To install just one upscaler or add Kandinsky's optional BF16 weights, run these commands from the same PowerShell window:
+   To install just one upscaler, run these commands from the same PowerShell window:
 
    ```powershell
    .\install-upscalers.ps1 -Upscaler Steppe -SteppeModels wan
    .\install-upscalers.ps1 -Upscaler Kandinsky
-   .\install-upscalers.ps1 -Upscaler Kandinsky -KandinskyModel bf16
    ```
 
-   If your PowerShell policy blocks direct invocation, pass the options after the script path in the first command. Select an installed model in the filter dialog. Steppe defaults to Wan 200M and Kandinsky defaults to Q8_0.
+   If your PowerShell policy blocks direct invocation, pass the options after the script path in the first command. Select an installed Steppe model in its filter dialog. Steppe defaults to Wan 200M. Kandinsky uses Q8_0.
 
 4. Run or restart GIMP
 

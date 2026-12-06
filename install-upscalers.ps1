@@ -6,12 +6,11 @@ Installs the Windows x64 Vulkan runtimes and weights for AIProcess in GIMP.
 .EXAMPLE
 .\install-upscalers.ps1 -Upscaler Steppe -SteppeModels wan
 .EXAMPLE
-.\install-upscalers.ps1 -Upscaler Kandinsky -KandinskyModel bf16
+.\install-upscalers.ps1 -Upscaler Kandinsky
 #>
 param(
     [ValidateSet('Steppe', 'Kandinsky')][string[]]$Upscaler = @('Steppe', 'Kandinsky'),
     [ValidateSet('wan', 'flux2')][string[]]$SteppeModels = @('wan', 'flux2'),
-    [ValidateSet('q8', 'bf16')][string]$KandinskyModel = 'q8',
     [switch]$Force
 )
 
@@ -116,11 +115,7 @@ try {
         $root = Join-Path $PSScriptRoot 'Kandinsky'
         Install-Runtime $root 'stable-diffusion.cpp-kandinsky-sr' 'v0.1.0-kandinsky-sr' 'stable-diffusion.cpp-kandinsky-sr-f2a99ea-win-x64-vulkan' 30212606 '8414503f1abf0ee3460bcb740857ad038669f1014daa93b29ec492cedf8b2d51'
         $models = Join-Path $root 'models/kandinsky_image_sr'
-        if ($KandinskyModel -eq 'bf16') {
-            Save-Download "$kandinsky/transformer/diffusion_pytorch_model.safetensors" (Join-Path $models 'transformer.safetensors') 7929931224
-        } else {
-            Save-Download "$kandinskyGguf/Kandinsky-ImageSR-2.0-x1-Q8_0.gguf" (Join-Path $models 'transformer-Q8_0.gguf') 4243504000
-        }
+        Save-Download "$kandinskyGguf/Kandinsky-ImageSR-2.0-x1-Q8_0.gguf" (Join-Path $models 'transformer-Q8_0.gguf') 4243504000
         Save-Download "$kandinsky/vae/diffusion_pytorch_model.safetensors" (Join-Path $models 'vae.safetensors') 167666902
     }
     Write-Host 'Done. Open AI Scale under Filters > Cedrick in GIMP.'
