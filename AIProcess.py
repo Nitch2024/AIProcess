@@ -128,7 +128,9 @@ def diffusion_arguments(model, directory, config):
     if backend == 'Steppe':
         files = diffusion_weights(backend, config.get_property('checkpoint'))
         tile = config.get_property('tile-size')
-        options = [] if tile == 'auto' else ['--upscale-tile-size', tile]
+        options = ['--steppe-hff', str(config.get_property('sharpness-target'))]
+        if tile != 'auto':
+            options.extend(['--upscale-tile-size', tile])
     else:
         files = diffusion_weights(backend)
         options = ['--kandinsky-scale', config.get_property('kandinsky-scale'),
@@ -258,7 +260,8 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
             widget_noise.get_children()[0].set_orientation(Gtk.Orientation.HORIZONTAL)
             widget_noise.show()
         if upscale:
-            extra_options = [key for key in ('noise', 'tile-size', 'creativity') if config.find_property(key)]
+            extra_options = [key for key in ('noise', 'tile-size', 'sharpness-target', 'creativity')
+                             if config.find_property(key)]
             if extra_options:
                 dialog.fill(extra_options)
             scale_combo, model_combo, scale_property, model_property = fill_upscale_dialog(
@@ -400,6 +403,9 @@ class AIProcess(Gimp.PlugIn):
                        [(key, model[0]) for key, model in STEPPE_MODELS.items()], 'wan-200m')
             add_choice(procedure, 'tile-size', 'Tile size',
                        [('auto', 'Auto'), ('32', '32'), ('64', '64'), ('128', '128')], 'auto')
+            procedure.add_double_argument('sharpness-target', 'Sharpness target',
+                                          'Use 0 to 1, or a negative value to let Steppe choose.',
+                                          -1.0, 1.0, 0.9, GObject.ParamFlags.READWRITE)
         elif name == 'python-fu-AIScale-Kandinsky':
             add_choice(procedure, 'kandinsky-scale', 'Scale',
                        [('1', 'x1'), ('2', 'x2'), ('4', 'x4')], '4')
