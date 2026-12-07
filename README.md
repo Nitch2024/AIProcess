@@ -1,18 +1,18 @@
 # AIProcess
 Gimp 3.0 python plugin to run external local AI processing tools and filters
 
-# Current supported tools
-[Real-CUGAN by Nihui](https://github.com/nihui/realcugan-ncnn-vulkan)  
-[RealSR by Nihui](https://github.com/nihui/realsr-ncnn-vulkan)  
-[Waifu2x by Nihui](https://github.com/nihui/waifu2x-ncnn-vulkan)  
-[Real-ESRGAN by Xinntao](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan)  
-[Additional Real-ESRGAN weights by Nenotriple](https://github.com/Nenotriple/gimp_upscale)  
-[SRMD by Nihui](https://github.com/nihui/srmd-ncnn-vulkan)  
+# Supported tools
 
+- [Real-CUGAN by Nihui](https://github.com/nihui/realcugan-ncnn-vulkan)
+- [RealSR by Nihui](https://github.com/nihui/realsr-ncnn-vulkan)
+- [Waifu2x by Nihui](https://github.com/nihui/waifu2x-ncnn-vulkan)
+- [Real-ESRGAN by Xinntao](https://github.com/xinntao/Real-ESRGAN-ncnn-vulkan)
+- [Additional Real-ESRGAN weights by Nenotriple](https://github.com/Nenotriple/gimp_upscale)
+- [SRMD by Nihui](https://github.com/nihui/srmd-ncnn-vulkan)
 - [Steppe by TensorForger](https://github.com/TensorForger/ComfyUI-Steppe) for 2× upscaling with Wan 2.1 or Flux.2.
 - [Kandinsky ImageSR 2.0](https://huggingface.co/kandinskylab/Kandinsky-ImageSR-2.0) for 1× restoration and 2× or 4× upscaling with adjustable creativity.
-
 - [BEN3 by Prama LLC](https://github.com/PramaLLC/BEN3) for foreground masking, powered by [stable-diffusion.cpp-ben3](https://github.com/Nitch2024/stable-diffusion.cpp-ben3).
+- [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) for background removal with seven selectable checkpoints, powered by [stable-diffusion.cpp-ben3](https://github.com/Nitch2024/stable-diffusion.cpp-ben3).
 
 # Install
 1. Create a folder called AIProcess placed inside the Gimp plugins folder (%appdata%\GIMP\3.0\plug-ins)
