@@ -18,6 +18,7 @@ from gi.repository import Gimp, GimpUi, GObject, GLib, Gio, Gtk
 BEN3_PROCEDURE = 'python-fu-AIMask-BEN3'
 BIREFNET_PROCEDURE = 'python-fu-AIMask-BiRefNet'
 MASK_PROCEDURES = (BEN3_PROCEDURE, BIREFNET_PROCEDURE)
+VITMATTE_WEIGHTS = 'ViTMatte-small-composition-1k.safetensors'
 BIREFNET_MODELS = {
     'lite': ('BiRefNet_lite', 1024, None),
     'general': ('BiRefNet', 1024, None),
@@ -276,7 +277,9 @@ def fill_birefnet_dialog(dialog, config, installed):
     row = Gtk.Box(spacing=12, margin_start=12, margin_end=12)
     row.pack_start(label, False, False, 0)
     row.pack_start(combo, True, True, 0)
-    dialog.get_content_area().pack_start(row, False, False, 0)
+    content = dialog.get_content_area()
+    content.pack_start(row, False, False, 0)
+    content.reorder_child(row, 0)
     row.show_all()
     return combo
 
@@ -287,7 +290,7 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
     installed = []
     if model == BIREFNET_PROCEDURE:
         installed = [key for key in BIREFNET_MODELS if os.path.isfile(birefnet_weights(directory, key))]
-    show_dialog = model != BEN3_PROCEDURE and (model != BIREFNET_PROCEDURE or bool(installed))
+    show_dialog = model != BIREFNET_PROCEDURE or bool(installed)
     if run_mode == Gimp.RunMode.INTERACTIVE and show_dialog:
         GimpUi.init(model)
         dialog = GimpUi.ProcedureDialog.new(procedure, config)
@@ -307,8 +310,12 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
                 dialog.fill(extra_options)
             scale_combo, model_combo, scale_property, model_property = fill_upscale_dialog(
                 dialog, config, model.rsplit('-', 1)[-1], directory)
-        elif model == BIREFNET_PROCEDURE:
-            checkpoint_combo = fill_birefnet_dialog(dialog, config, installed)
+        elif model in MASK_PROCEDURES:
+            dialog.get_spin_scale('trimap-radius', 1.0)
+            dialog.set_sensitive('trimap-radius', True, config, 'use-refiner', False)
+            dialog.fill(['use-refiner', 'trimap-radius'])
+            if model == BIREFNET_PROCEDURE:
+                checkpoint_combo = fill_birefnet_dialog(dialog, config, installed)
         else:
             dialog.fill(None)
         dialog.set_position(Gtk.WindowPosition.CENTER)
@@ -340,6 +347,12 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
                 options.extend(['--matting-height', str(height)])
         else:
             options, weights = diffusion_arguments(model, directory, config)
+        use_refiner = model in MASK_PROCEDURES and config.get_property('use-refiner')
+        if use_refiner:
+            refiner = os.path.join(directory, 'models', 'matting', VITMATTE_WEIGHTS)
+            weights.append(refiner)
+            options.extend(['--matting-refiner', refiner, '--trimap-radius',
+                            str(config.get_property('trimap-radius'))])
         missing = [path for path in [executable, *weights] if not os.path.isfile(path)]
         if missing:
             error = GLib.Error()
@@ -348,6 +361,8 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
                 installer += ' -BEN3'
             elif model == BIREFNET_PROCEDURE:
                 installer += f" -BiRefNet {config.get_property('checkpoint')}"
+            if use_refiner:
+                installer += ' -ViTMatte'
             error.message = f"Run {installer} from the AIProcess folder to install:\n" + "\n".join(missing)
             return procedure.new_return_values(Gimp.PDBStatusType.EXECUTION_ERROR, error)
         arguments.extend(options)
@@ -521,6 +536,14 @@ class AIProcess(Gimp.PlugIn):
                 elif backend == 'Waifu2x':
                     add_choice(procedure, 'waifu-scale', 'Scale',
                                [(str(scale), f'x{scale}') for scale in UPSCALE_SCALES[backend]], '2')
+
+        if name in MASK_PROCEDURES:
+            procedure.add_boolean_argument('use-refiner', 'Enable ViTMatte refiner',
+                                           'Refine the edges of the foreground mask using ViTMatte.',
+                                           True, GObject.ParamFlags.READWRITE)
+            procedure.add_int_argument('trimap-radius', 'Trimap radius',
+                                       'Width of the refinement band in original image pixels (0–256).',
+                                       0, 256, 8, GObject.ParamFlags.READWRITE)
 
         #COMMON
         procedure.set_menu_label(info[name]["MenuLabel"])

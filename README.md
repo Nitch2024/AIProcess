@@ -48,7 +48,13 @@ Gimp 3.0 python plugin to run external local AI processing tools and filters
 
    Use `-BiRefNet all` for all seven checkpoints or specify a model such as `general`, `matting`, `dynamic`, `hr`, `hr-matting`, or `lite-2k`.
 
-6. Run or restart GIMP
+6. BEN3 and BiRefNet enable ViTMatte refinement by default. Install the refiner:
+
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-upscalers.ps1 -ViTMatte
+   ```
+
+7. Run or restart GIMP
 
 # Usage
 1. Open an image
@@ -56,3 +62,5 @@ Gimp 3.0 python plugin to run external local AI processing tools and filters
 3. Choose a scale, then choose one of the installed models for that scale. Set any remaining options and click OK.
 
 For background masking, choose **Filters → AI Filters → Remove Background → BEN3** or **BiRefNet**. BiRefNet offers the installed checkpoints in a Model dropdown and uses the selected model’s inference resolution. Both filters process the visible composite and add a foreground layer with an editable mask. Hide the original layers to see the cutout on transparency.
+
+**Enable ViTMatte refiner** is checked by default in both background removal dialogs. Uncheck it to use the coarse mask directly. **Trimap radius** defaults to 8 pixels and accepts any whole number from 0 to 256 (the runtime limit).

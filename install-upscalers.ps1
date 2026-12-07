@@ -13,6 +13,8 @@ Installs the Windows x64 Vulkan runtimes and weights for AIProcess in GIMP.
 .\install-upscalers.ps1 -BiRefNet lite
 .EXAMPLE
 .\install-upscalers.ps1 -BiRefNet all
+.EXAMPLE
+.\install-upscalers.ps1 -ViTMatte
 #>
 param(
     [ValidateSet('Steppe', 'Kandinsky')][string[]]$Upscaler = @('Steppe', 'Kandinsky'),
@@ -20,11 +22,12 @@ param(
     [switch]$BEN3,
     [ValidateSet('lite', 'general', 'matting', 'dynamic', 'hr', 'hr-matting', 'lite-2k', 'all')]
     [string[]]$BiRefNet = @(),
+    [switch]$ViTMatte,
     [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
-if (($BEN3 -or $BiRefNet) -and -not $PSBoundParameters.ContainsKey('Upscaler')) {
+if (($BEN3 -or $BiRefNet -or $ViTMatte) -and -not $PSBoundParameters.ContainsKey('Upscaler')) {
     $Upscaler = @()
 }
 $hf = 'https://huggingface.co'
@@ -88,6 +91,9 @@ function Install-Runtime([string]$Directory, [string]$Repository, [string]$Tag,
     try {
         Expand-Archive -LiteralPath $archive -DestinationPath $staging -Force
         $source = Join-Path $staging $ArchiveName
+        if (-not (Test-Path -LiteralPath $source -PathType Container)) {
+            $source = $staging
+        }
         foreach ($file in $runtimeFiles) {
             if (-not (Test-Path -LiteralPath (Join-Path $source $file) -PathType Leaf)) {
                 throw "Missing $file in $ArchiveName.zip."
@@ -97,6 +103,10 @@ function Install-Runtime([string]$Directory, [string]$Repository, [string]$Tag,
         if (Test-Path -LiteralPath $version) { Remove-Item -LiteralPath $version }
         foreach ($file in ($runtimeFiles + @('LICENSE.txt', 'THIRD_PARTY_NOTICES.txt'))) {
             Copy-Item -LiteralPath (Join-Path $source $file) -Destination $Directory -Force
+        }
+        $vitMatteLicense = Join-Path $source 'LICENSE-ViTMatte.txt'
+        if (Test-Path -LiteralPath $vitMatteLicense -PathType Leaf) {
+            Copy-Item -LiteralPath $vitMatteLicense -Destination $Directory -Force
         }
         Set-Content -LiteralPath $version -Value $Tag -Encoding Ascii
         Remove-Item -LiteralPath $archive
@@ -130,9 +140,9 @@ try {
         Save-Download "$kandinskyGguf/Kandinsky-ImageSR-2.0-x1-Q8_0.gguf" (Join-Path $models 'transformer-Q8_0.gguf') 4243504000
         Save-Download "$kandinsky/vae/diffusion_pytorch_model.safetensors" (Join-Path $models 'vae.safetensors') 167666902
     }
-    if ($BEN3 -or $BiRefNet) {
+    if ($BEN3 -or $BiRefNet -or $ViTMatte) {
         $root = Join-Path $PSScriptRoot 'BEN3'
-        Install-Runtime $root 'stable-diffusion.cpp-ben3' 'v0.2.0-ben3' 'stable-diffusion.cpp-ben3-9edc45c-win-x64-vulkan' 31845773 'f3a2cfc912a906bf362907749c36dc516fd063bbdce43c3f2118fb0de1e28d45'
+        Install-Runtime $root 'stable-diffusion.cpp-ben3' 'v0.3.0-ben3' 'stable-diffusion.cpp-ben3-2b98361-win-x64-vulkan' 30670159 '66ddbbcf838693a5fd3acdc4b77f2c4ef8c16c4938541b3e65d96ebb1f98ff67'
     }
     if ($BEN3) {
         $model = "$hf/PramaLLC/BEN3/resolve/7b3e49e2b12e5ea3fc18ca52a410dc9fe3e9f538/ben3.pth"
@@ -154,6 +164,10 @@ try {
                 Save-Download "$hf/ZhengPeng7/$name/resolve/$revision/model.safetensors" (Join-Path $root "models/matting/$name.safetensors") $size
             }
         }
+    }
+    if ($ViTMatte) {
+        $refiner = "$hf/hustvl/vitmatte-small-composition-1k/resolve/6a58ad7646403c1df626fbd746900aec7361ea1d/model.safetensors"
+        Save-Download $refiner (Join-Path $root 'models/matting/ViTMatte-small-composition-1k.safetensors') 103294572
     }
     Write-Host 'Done. Open Filters > AI Filters in GIMP.'
 } finally {
