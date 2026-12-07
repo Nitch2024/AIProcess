@@ -40,11 +40,19 @@ Gimp 3.0 python plugin to run external local AI processing tools and filters
    powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-upscalers.ps1 -BEN3
    ```
 
-5. Run or restart GIMP
+5. For BiRefNet, install Lite first (about 210 MB including the runtime):
+
+   ```powershell
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-upscalers.ps1 -BiRefNet lite
+   ```
+
+   Use `-BiRefNet all` for all seven checkpoints or specify a model such as `general`, `matting`, `dynamic`, `hr`, `hr-matting`, or `lite-2k`.
+
+6. Run or restart GIMP
 
 # Usage
 1. Open an image
-2. Go to **Filters → Cedrick → AI Scale** and pick **Steppe x2**, **Kandinsky ImageSR 2.0**, or another upscaler. Denoisers are under **AI Denoise**.
+2. Go to **Filters → AI Filters → Upscale** and pick **Steppe x2**, **Kandinsky ImageSR 2.0**, or another upscaler. Denoisers are under **Filters → AI Filters → Denoise**.
 3. Choose a scale, then choose one of the installed models for that scale. Set any remaining options and click OK.
 
-For background masking, choose **Filters → Cedrick → Mask → BEN3**. BEN3 processes the visible composite and adds a **BEN3 Foreground** layer with an editable layer mask. Hide the original layers to see the cutout on transparency.
+For background masking, choose **Filters → AI Filters → Remove Background → BEN3** or **BiRefNet**. BiRefNet offers the installed checkpoints in a Model dropdown and uses the selected model’s inference resolution. Both filters process the visible composite and add a foreground layer with an editable mask. Hide the original layers to see the cutout on transparency.

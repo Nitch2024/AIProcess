@@ -9,16 +9,22 @@ Installs the Windows x64 Vulkan runtimes and weights for AIProcess in GIMP.
 .\install-upscalers.ps1 -Upscaler Kandinsky
 .EXAMPLE
 .\install-upscalers.ps1 -BEN3
+.EXAMPLE
+.\install-upscalers.ps1 -BiRefNet lite
+.EXAMPLE
+.\install-upscalers.ps1 -BiRefNet all
 #>
 param(
     [ValidateSet('Steppe', 'Kandinsky')][string[]]$Upscaler = @('Steppe', 'Kandinsky'),
     [ValidateSet('wan', 'flux2')][string[]]$SteppeModels = @('wan', 'flux2'),
     [switch]$BEN3,
+    [ValidateSet('lite', 'general', 'matting', 'dynamic', 'hr', 'hr-matting', 'lite-2k', 'all')]
+    [string[]]$BiRefNet = @(),
     [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
-if ($BEN3 -and -not $PSBoundParameters.ContainsKey('Upscaler')) {
+if (($BEN3 -or $BiRefNet) -and -not $PSBoundParameters.ContainsKey('Upscaler')) {
     $Upscaler = @()
 }
 $hf = 'https://huggingface.co'
@@ -124,13 +130,32 @@ try {
         Save-Download "$kandinskyGguf/Kandinsky-ImageSR-2.0-x1-Q8_0.gguf" (Join-Path $models 'transformer-Q8_0.gguf') 4243504000
         Save-Download "$kandinsky/vae/diffusion_pytorch_model.safetensors" (Join-Path $models 'vae.safetensors') 167666902
     }
-    if ($BEN3) {
+    if ($BEN3 -or $BiRefNet) {
         $root = Join-Path $PSScriptRoot 'BEN3'
-        Install-Runtime $root 'stable-diffusion.cpp-ben3' 'v0.1.0-ben3' 'stable-diffusion.cpp-ben3-757a0be-win-x64-vulkan' 31805302 '101e5cab8cbc5055aa7dd63b1cce86b6e802ce6d09dc4721f8f8ff6a892df738'
+        Install-Runtime $root 'stable-diffusion.cpp-ben3' 'v0.2.0-ben3' 'stable-diffusion.cpp-ben3-9edc45c-win-x64-vulkan' 31845773 'f3a2cfc912a906bf362907749c36dc516fd063bbdce43c3f2118fb0de1e28d45'
+    }
+    if ($BEN3) {
         $model = "$hf/PramaLLC/BEN3/resolve/7b3e49e2b12e5ea3fc18ca52a410dc9fe3e9f538/ben3.pth"
         Save-Download $model (Join-Path $root 'models/matting/ben3.pth') 464534494
     }
-    Write-Host 'Done. Open Filters > Cedrick in GIMP.'
+    if ($BiRefNet) {
+        $catalog = [ordered]@{
+            'lite'       = @('BiRefNet_lite', 'aa62cd87eafb9cc43056d08ef3615a14628b831d', 177634392)
+            'general'    = @('BiRefNet', 'e2bf8e4460fc8fa32bba5ea4d94b3233d367b0e4', 444473596)
+            'matting'    = @('BiRefNet-matting', 'eccde0a8cbdce7ac5fecfeb06340fe7b949e85d9', 884878856)
+            'dynamic'    = @('BiRefNet_dynamic', '280306042f57b7a33854319da62fd86aaa89ec4c', 444473596)
+            'hr'         = @('BiRefNet_HR', 'a7a562f6fd16021180f2f4348f4de003a2d3d1e1', 444473596)
+            'hr-matting' = @('BiRefNet_HR-matting', '5d6b6f8adcb5b417c871b1d84ceaae9871355b7f', 444473596)
+            'lite-2k'    = @('BiRefNet_lite-2K', '3f789d2ba403e2ee59ce08ee9250d4c1c590b418', 177634392)
+        }
+        foreach ($key in $catalog.Keys) {
+            if ($BiRefNet -contains $key -or $BiRefNet -contains 'all') {
+                $name, $revision, $size = $catalog[$key]
+                Save-Download "$hf/ZhengPeng7/$name/resolve/$revision/model.safetensors" (Join-Path $root "models/matting/$name.safetensors") $size
+            }
+        }
+    }
+    Write-Host 'Done. Open Filters > AI Filters in GIMP.'
 } finally {
     $lock.Dispose()
 }
