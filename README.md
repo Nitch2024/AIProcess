@@ -14,6 +14,10 @@ Gimp 3.0 python plugin to run external local AI processing tools and filters
 - [BEN3 by Prama LLC](https://github.com/PramaLLC/BEN3) for foreground masking, powered by [stable-diffusion.cpp-ben3](https://github.com/Nitch2024/stable-diffusion.cpp-ben3).
 - [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) for background removal with seven selectable checkpoints, powered by [stable-diffusion.cpp-ben3](https://github.com/Nitch2024/stable-diffusion.cpp-ben3).
 
+- [X-Restormer](https://github.com/Andrew0613/X-Restormer) for 4× upscaling, denoising, deraining, dehazing, and deblurring. [Windows Vulkan runtime](https://github.com/Nitch2024/stable-diffusion.cpp-ir)
+- [NAFNet](https://github.com/megvii-research/NAFNet) for real camera noise and motion blur, with SIDD, GoPro, and REDS checkpoints.
+- [DA-CLIP](https://github.com/Algolzw/daclip-uir) for automatic restoration of multiple kinds of image degradation.
+
 # Install
 1. Create a folder called AIProcess placed inside the Gimp plugins folder (%appdata%\GIMP\3.0\plug-ins)
 2. Copy all the files and folders into the AIProcess folder
@@ -55,6 +59,53 @@ Gimp 3.0 python plugin to run external local AI processing tools and filters
    ```
 
 7. Run or restart GIMP
+
+## Install image restoration models
+
+Run the installer from the AIProcess plug-in folder.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-upscalers.ps1 -XRestormer
+```
+
+If you already have converted checkpoints, add `-XRestormerWeights "C:\path\to\converted-models"` to that command. Otherwise, open PowerShell in the new `XRestormer` folder. Download the authors' checkpoints, then convert the tasks you want to use. The runtime installer provides `convert_xrestormer.py`.
+
+```powershell
+py -m pip install gdown torch safetensors
+py -m gdown --folder https://drive.google.com/drive/folders/16WxegSAN_sescgrfW4ZMO4b6TcR_7T24
+py .\convert_xrestormer.py .\X-Restormer\Denoising\denoise_300k.pth .\models\xrestormer-denoise.safetensors
+py .\convert_xrestormer.py .\X-Restormer\Deblurring\net_g_latest.pth .\models\xrestormer-deblur.safetensors
+py .\convert_xrestormer.py .\X-Restormer\Deraining\net_g_155000.pth .\models\xrestormer-derain.safetensors
+py .\convert_xrestormer.py .\X-Restormer\Dehazing\dehaze_300k.pth .\models\xrestormer-dehaze.safetensors
+py .\convert_xrestormer.py .\X-Restormer\SR\net_g_latest.pth .\models\xrestormer-sr-x4.safetensors --scale 4
+```
+
+Restart GIMP and choose **X-Restormer** under **Filters → AI Filters → Upscale, Denoise, Derain, Dehaze, or Deblur**. Upscale produces a 4× result and defaults to 128-pixel input tiles to reduce GPU memory use. The other tasks preserve image dimensions. For dehazing, use a tile size that covers the image if your GPU has enough VRAM.
+
+For NAFNet, install the same runtime using `-NAFNet`. If you have converted checkpoints, add `-NAFNetWeights "C:\path\to\converted-models"` to import them.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-upscalers.ps1 -NAFNet
+```
+
+The installer includes `XRestormer/README.txt` with the official checkpoint downloads and `convert_nafnet.py` to convert them. Save converted files under `XRestormer/models`. Choose **NAFNet** under **Filters → AI Filters → Denoise** for SIDD or **Deblur** for GoPro and REDS.
+
+For DA-CLIP, install the shared IR runtime with `-DAClip`. If you already have a converted checkpoint, pass the safetensors file with `-DAClipWeights` to import it.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-upscalers.ps1 -DAClip
+```
+
+Otherwise, open PowerShell in `XRestormer` and convert the two original checkpoints with the supplied converter.
+
+```powershell
+py -m pip install torch safetensors
+curl.exe -fL -O https://huggingface.co/weblzw/daclip-uir-ViT-B-32-irsde/resolve/main/daclip_ViT-B-32.pt
+curl.exe -fL -O https://huggingface.co/weblzw/daclip-uir-ViT-B-32-irsde/resolve/main/universal-ir.pth
+py .\convert_daclip.py .\daclip_ViT-B-32.pt .\universal-ir.pth .\models\daclip-uir.safetensors --fp16
+```
+
+Choose **DA-CLIP** under **Filters → AI Filters → Denoise**, **Deblur**, **Derain**, or **Dehaze**. Every entry detects the degradation automatically and adds a restored layer at the original size. The 100-step restoration can take substantially longer than NAFNet or X-Restormer.
 
 # Usage
 1. Open an image

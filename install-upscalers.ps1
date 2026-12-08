@@ -15,6 +15,10 @@ Installs the Windows x64 Vulkan runtimes and weights for AIProcess in GIMP.
 .\install-upscalers.ps1 -BiRefNet all
 .EXAMPLE
 .\install-upscalers.ps1 -ViTMatte
+.EXAMPLE
+.\install-upscalers.ps1 -XRestormer
+.EXAMPLE
+.\install-upscalers.ps1 -XRestormer -XRestormerWeights C:\models\xrestormer
 #>
 param(
     [ValidateSet('Steppe', 'Kandinsky')][string[]]$Upscaler = @('Steppe', 'Kandinsky'),
@@ -23,11 +27,17 @@ param(
     [ValidateSet('lite', 'general', 'matting', 'dynamic', 'hr', 'hr-matting', 'lite-2k', 'all')]
     [string[]]$BiRefNet = @(),
     [switch]$ViTMatte,
+    [switch]$XRestormer,
+    [string]$XRestormerWeights,
+    [switch]$NAFNet,
+    [string]$NAFNetWeights,
+    [switch]$DAClip,
+    [string]$DAClipWeights,
     [switch]$Force
 )
 
 $ErrorActionPreference = 'Stop'
-if (($BEN3 -or $BiRefNet -or $ViTMatte) -and -not $PSBoundParameters.ContainsKey('Upscaler')) {
+if (($BEN3 -or $BiRefNet -or $ViTMatte -or $XRestormer -or $XRestormerWeights -or $NAFNet -or $NAFNetWeights -or $DAClip -or $DAClipWeights) -and -not $PSBoundParameters.ContainsKey('Upscaler')) {
     $Upscaler = @()
 }
 $hf = 'https://huggingface.co'
@@ -64,11 +74,12 @@ function Save-Download([string]$Url, [string]$Path, [long]$Size) {
 }
 
 function Install-Runtime([string]$Directory, [string]$Repository, [string]$Tag,
-                         [string]$ArchiveName, [long]$Size, [string]$Hash) {
+                         [string]$ArchiveName, [long]$Size, [string]$Hash, [string[]]$ExtraFiles = @()) {
     $version = Join-Path $Directory 'runtime-version.txt'
     $runtimeFiles = @('sd-cli.exe', 'msvcp140.dll', 'msvcp140_codecvt_ids.dll',
                       'vcruntime140.dll', 'vcruntime140_1.dll', 'vcomp140.dll')
-    $missing = $runtimeFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Directory $_) -PathType Leaf) }
+    $requiredFiles = $runtimeFiles + $ExtraFiles
+    $missing = $requiredFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Directory $_) -PathType Leaf) }
     if (-not $Force -and -not $missing -and (Test-Path -LiteralPath $version) -and
         (Get-Content -LiteralPath $version -Raw).Trim() -eq $Tag) {
         Write-Host "Already installed: $Tag"
@@ -94,14 +105,14 @@ function Install-Runtime([string]$Directory, [string]$Repository, [string]$Tag,
         if (-not (Test-Path -LiteralPath $source -PathType Container)) {
             $source = $staging
         }
-        foreach ($file in $runtimeFiles) {
+        foreach ($file in $requiredFiles) {
             if (-not (Test-Path -LiteralPath (Join-Path $source $file) -PathType Leaf)) {
                 throw "Missing $file in $ArchiveName.zip."
             }
         }
         New-Item -ItemType Directory -Force -Path $Directory | Out-Null
         if (Test-Path -LiteralPath $version) { Remove-Item -LiteralPath $version }
-        foreach ($file in ($runtimeFiles + @('LICENSE.txt', 'THIRD_PARTY_NOTICES.txt'))) {
+        foreach ($file in ($requiredFiles + @('LICENSE.txt', 'THIRD_PARTY_NOTICES.txt'))) {
             Copy-Item -LiteralPath (Join-Path $source $file) -Destination $Directory -Force
         }
         $vitMatteLicense = Join-Path $source 'LICENSE-ViTMatte.txt'
@@ -113,6 +124,24 @@ function Install-Runtime([string]$Directory, [string]$Repository, [string]$Tag,
     } finally {
         if (Test-Path -LiteralPath $staging) { Remove-Item -LiteralPath $staging -Recurse -Force }
     }
+}
+
+function Import-ConvertedWeights([string]$SourceDirectory, [string]$DestinationDirectory,
+                                 [string]$Prefix, [string[]]$Checkpoints) {
+    $copied = 0
+    foreach ($checkpoint in $Checkpoints) {
+        $name = "$Prefix-$checkpoint.safetensors"
+        $source = Join-Path $SourceDirectory $name
+        if (Test-Path -LiteralPath $source -PathType Leaf) {
+            $destination = Join-Path $DestinationDirectory $name
+            if ((Get-Item -LiteralPath $source).FullName -ne $destination) {
+                Copy-Item -LiteralPath $source -Destination $destination -Force
+            }
+            $copied++
+            Write-Host "Ready: $name"
+        }
+    }
+    if ($copied -eq 0) { throw "No converted $Prefix weights found in $SourceDirectory." }
 }
 
 $downloads = Join-Path $PSScriptRoot '.upscaler-downloads'
@@ -168,6 +197,30 @@ try {
     if ($ViTMatte) {
         $refiner = "$hf/hustvl/vitmatte-small-composition-1k/resolve/6a58ad7646403c1df626fbd746900aec7361ea1d/model.safetensors"
         Save-Download $refiner (Join-Path $root 'models/matting/ViTMatte-small-composition-1k.safetensors') 103294572
+    }
+    if ($XRestormer -or $XRestormerWeights -or $NAFNet -or $NAFNetWeights -or $DAClip -or $DAClipWeights) {
+        $root = Join-Path $PSScriptRoot 'XRestormer'
+        $models = Join-Path $root 'models'
+        Install-Runtime $root 'stable-diffusion.cpp-ir' 'v0.3.0-ir' 'stable-diffusion.cpp-ir-972d169-win-x64-vulkan' 30787510 '0af850ad73e21f46a1297218f055b34c7941971a2b31419dbbb173bbd2e01a2b' @('convert_xrestormer.py', 'convert_nafnet.py', 'convert_daclip.py', 'README.txt')
+        New-Item -ItemType Directory -Force -Path $models | Out-Null
+        if ($XRestormerWeights) {
+            Import-ConvertedWeights $XRestormerWeights $models 'xrestormer' @('denoise', 'deblur', 'derain', 'dehaze', 'sr-x4')
+        }
+        if ($NAFNetWeights) {
+            Import-ConvertedWeights $NAFNetWeights $models 'nafnet' @('sidd-width32', 'sidd-width64', 'gopro-width32', 'gopro-width64', 'reds-width64')
+        }
+        if ($DAClipWeights) {
+            $source = Get-Item -LiteralPath $DAClipWeights
+            if ($source.PSIsContainer -or $source.Extension -ne '.safetensors') {
+                throw 'DAClipWeights must be a converted DA-CLIP safetensors file.'
+            }
+            $destination = Join-Path $models 'daclip-uir.safetensors'
+            if ($source.FullName -ne $destination) {
+                Copy-Item -LiteralPath $source.FullName -Destination $destination -Force
+            }
+            Write-Host 'Ready: daclip-uir.safetensors'
+        }
+        Write-Host 'See XRestormer/README.txt to download and convert additional restoration weights.'
     }
     Write-Host 'Done. Open Filters > AI Filters in GIMP.'
 } finally {

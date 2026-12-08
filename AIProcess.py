@@ -19,6 +19,27 @@ BEN3_PROCEDURE = 'python-fu-AIMask-BEN3'
 BIREFNET_PROCEDURE = 'python-fu-AIMask-BiRefNet'
 MASK_PROCEDURES = (BEN3_PROCEDURE, BIREFNET_PROCEDURE)
 VITMATTE_WEIGHTS = 'ViTMatte-small-composition-1k.safetensors'
+DACLIP_PROCEDURE = 'python-fu-AIRestore-DAClip'
+DACLIP_WEIGHTS = 'models/daclip-uir.safetensors'
+XRESTORMER_UPSCALE = 'python-fu-AIScale-XRestormer'
+XRESTORMER_TASKS = {
+    XRESTORMER_UPSCALE: ('Upscale', 'sr-x4'),
+    'python-fu-AIDenoise-XRestormer': ('Denoise', 'denoise'),
+    'python-fu-AIDerain-XRestormer': ('Derain', 'derain'),
+    'python-fu-AIDehaze-XRestormer': ('Dehaze', 'dehaze'),
+    'python-fu-AIDeblur-XRestormer': ('Deblur', 'deblur'),
+}
+NAFNET_MODELS = {
+    'python-fu-AIDenoise-NAFNet': ('Denoise', {
+        'sidd-width32': 'SIDD width 32',
+        'sidd-width64': 'SIDD width 64',
+    }),
+    'python-fu-AIDeblur-NAFNet': ('Deblur', {
+        'gopro-width32': 'GoPro width 32',
+        'gopro-width64': 'GoPro width 64',
+        'reds-width64': 'REDS width 64',
+    }),
+}
 BIREFNET_MODELS = {
     'lite': ('BiRefNet_lite', 1024, None),
     'general': ('BiRefNet', 1024, None),
@@ -50,6 +71,18 @@ STEPPE_MODELS = {
     'flux2-200m': ('Flux.2 200M', 'steppe_flux_2_200M_1step', 'flux2-vae'),
     'flux2-20m': ('Flux.2 20M lite', 'steppe_flux_2_20M_1step', 'flux2-vae'),
 }
+info.update({
+    name: {'MenuLabel': 'X-Restormer', 'dir': 'XRestormer', 'exe': 'sd-cli.exe'}
+    for name in XRESTORMER_TASKS
+})
+
+info.update({
+    name: {'MenuLabel': 'NAFNet', 'dir': 'XRestormer', 'exe': 'sd-cli.exe'}
+    for name in NAFNET_MODELS
+})
+
+info[DACLIP_PROCEDURE] = {'MenuLabel': 'DA-CLIP', 'dir': 'XRestormer', 'exe': 'sd-cli.exe'}
+
 NCNN_MODELS = {
     'RealSR': ('DF2K_JPEG', 'DF2K'),
     'Waifu2x': ('cunet', 'upconv_7_anime_style_art_rgb', 'upconv_7_photo'),
@@ -65,6 +98,7 @@ UPSCALE_SCALES = {
     'SRMD': (2, 3, 4),
     'Steppe': (2,),
     'Kandinsky': (1, 2, 4),
+    'XRestormer': (4,),
 }
 
 SD_PROGRESS = re.compile(r'^\s*\|([#=> ]*)\|\s*(\d+)\s*/\s*(\d+)')
@@ -155,12 +189,22 @@ def diffusion_arguments(model, directory, config):
     return ['-M', 'upscale', '--upscale-model', weights, '--vae', vae, *options], [weights, vae]
 
 
+def xrestormer_weights(task):
+    return f'models/xrestormer-{task}.safetensors'
+
+
+def nafnet_weights(directory, key):
+    return os.path.join(directory, 'models', f'nafnet-{key}.safetensors')
+
+
 def installed_models(backend, directory, scale):
     if backend == 'Steppe':
         candidates = [(key, values[0], diffusion_weights(backend, key))
                       for key, values in STEPPE_MODELS.items()]
     elif backend == 'Kandinsky':
         candidates = [('q8', 'Q8_0', diffusion_weights(backend))]
+    elif backend == 'XRestormer':
+        candidates = [('sr-x4', 'X-Restormer', (xrestormer_weights('sr-x4'),))]
     else:
         models = NCNN_MODELS.get(backend, ('SRMD',))
         if backend == 'RealESRGAN':
@@ -265,10 +309,10 @@ def birefnet_weights(directory, key):
     return os.path.join(directory, 'models', 'matting', name + '.safetensors')
 
 
-def fill_birefnet_dialog(dialog, config, installed):
+def fill_checkpoint_dropdown(dialog, config, installed):
     combo = Gtk.ComboBoxText(hexpand=True)
-    for key in installed:
-        combo.append(key, BIREFNET_MODELS[key][0])
+    for key, label in installed:
+        combo.append(key, label)
     if not combo.set_active_id(config.get_property('checkpoint')):
         combo.set_active(0)
 
@@ -289,9 +333,16 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
     upscale = model.startswith('python-fu-AIScale-')
     installed = []
     if model == BIREFNET_PROCEDURE:
-        installed = [key for key in BIREFNET_MODELS if os.path.isfile(birefnet_weights(directory, key))]
-    show_dialog = model != BIREFNET_PROCEDURE or bool(installed)
-    if run_mode == Gimp.RunMode.INTERACTIVE and show_dialog:
+        installed = [(key, values[0]) for key, values in BIREFNET_MODELS.items()
+                     if os.path.isfile(birefnet_weights(directory, key))]
+    elif model in NAFNET_MODELS:
+        installed = [(key, label) for key, label in NAFNET_MODELS[model][1].items()
+                     if os.path.isfile(nafnet_weights(directory, key))]
+    show_dialog = bool(installed) if model == BIREFNET_PROCEDURE or model in NAFNET_MODELS else True
+    if model in XRESTORMER_TASKS:
+        _, task = XRESTORMER_TASKS[model]
+        show_dialog = os.path.isfile(os.path.join(directory, xrestormer_weights(task)))
+    if run_mode == Gimp.RunMode.INTERACTIVE and show_dialog and model != DACLIP_PROCEDURE:
         GimpUi.init(model)
         dialog = GimpUi.ProcedureDialog.new(procedure, config)
         if not upscale and config.find_property('model') is not None:
@@ -304,7 +355,7 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
             widget_noise.get_children()[0].set_orientation(Gtk.Orientation.HORIZONTAL)
             widget_noise.show()
         if upscale:
-            extra_options = [key for key in ('noise', 'tile-size', 'sharpness-target', 'creativity')
+            extra_options = [key for key in ('noise', 'tile-size', 'sr-tile-size', 'sharpness-target', 'creativity')
                              if config.find_property(key)]
             if extra_options:
                 dialog.fill(extra_options)
@@ -315,7 +366,10 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
             dialog.set_sensitive('trimap-radius', True, config, 'use-refiner', False)
             dialog.fill(['use-refiner', 'trimap-radius'])
             if model == BIREFNET_PROCEDURE:
-                checkpoint_combo = fill_birefnet_dialog(dialog, config, installed)
+                checkpoint_combo = fill_checkpoint_dropdown(dialog, config, installed)
+        elif model in NAFNET_MODELS:
+            dialog.fill(['tile-size'])
+            checkpoint_combo = fill_checkpoint_dropdown(dialog, config, installed)
         else:
             dialog.fill(None)
         dialog.set_position(Gtk.WindowPosition.CENTER)
@@ -328,7 +382,7 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
                 config.set_property(scale_property, int(value) - 2 if scale_property == 'scale' else value)
             if config.find_property(model_property) is not None:
                 config.set_property(model_property, model_combo.get_active_id())
-        elif model == BIREFNET_PROCEDURE:
+        elif model == BIREFNET_PROCEDURE or model in NAFNET_MODELS:
             config.set_property('checkpoint', checkpoint_combo.get_active_id())
         dialog.destroy()
 
@@ -345,6 +399,19 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
             options = ['-M', 'remove_bg', '-m', weights[0], '--matting-size', str(width)]
             if height is not None:
                 options.extend(['--matting-height', str(height)])
+        elif model in XRESTORMER_TASKS:
+            _, task = XRESTORMER_TASKS[model]
+            weights = [os.path.join(directory, xrestormer_weights(task))]
+            tile_property = 'sr-tile-size' if model == XRESTORMER_UPSCALE else 'tile-size'
+            options = ['-M', 'upscale', '--upscale-model', weights[0],
+                       '--upscale-tile-size', config.get_property(tile_property)]
+        elif model in NAFNET_MODELS:
+            weights = [nafnet_weights(directory, config.get_property('checkpoint'))]
+            options = ['-M', 'upscale', '--upscale-model', weights[0],
+                       '--upscale-tile-size', config.get_property('tile-size')]
+        elif model == DACLIP_PROCEDURE:
+            weights = [os.path.join(directory, DACLIP_WEIGHTS)]
+            options = ['-M', 'upscale', '--upscale-model', weights[0]]
         else:
             options, weights = diffusion_arguments(model, directory, config)
         use_refiner = model in MASK_PROCEDURES and config.get_property('use-refiner')
@@ -361,9 +428,17 @@ def commonProcess(model, procedure, run_mode, image, layers, config, data):
                 installer += ' -BEN3'
             elif model == BIREFNET_PROCEDURE:
                 installer += f" -BiRefNet {config.get_property('checkpoint')}"
+            elif model in XRESTORMER_TASKS:
+                installer += ' -XRestormer'
+            elif model in NAFNET_MODELS:
+                installer += ' -NAFNet'
+            elif model == DACLIP_PROCEDURE:
+                installer += ' -DAClip'
             if use_refiner:
                 installer += ' -ViTMatte'
             error.message = f"Run {installer} from the AIProcess folder to install:\n" + "\n".join(missing)
+            if model in XRESTORMER_TASKS or model in NAFNET_MODELS or model == DACLIP_PROCEDURE:
+                error.message += f"\nSee the AIProcess README for downloading and converting {info[model]['MenuLabel']} weights."
             return procedure.new_return_values(Gimp.PDBStatusType.EXECUTION_ERROR, error)
         arguments.extend(options)
 
@@ -466,6 +541,8 @@ def process_image(model, procedure, image, config, directory, arguments, tempora
         layerName += f"-{config.get_property('model')}"
     elif config.find_property('checkpoint') is not None:
         layerName += f"-{config.get_property('checkpoint')}"
+    elif model in XRESTORMER_TASKS:
+        layerName += f" {XRESTORMER_TASKS[model][0]}"
     new_layer = Gimp.Layer.new_from_visible(new_image, image, layerName)
     image.insert_layer(new_layer, None, -1)
     
@@ -506,7 +583,19 @@ class AIProcess(Gimp.PlugIn):
     def do_create_procedure(self, name):
         procedure = Gimp.ImageProcedure.new(self, name, Gimp.PDBProcType.PLUGIN, partial( commonProcess, name ), None)
 
-        if name == BIREFNET_PROCEDURE:
+        if name in XRESTORMER_TASKS:
+            sizes = ('512', '768', '1024', '2048', '4096')
+            if name == XRESTORMER_UPSCALE:
+                add_choice(procedure, 'sr-tile-size', 'Tile size',
+                           [(size, size) for size in ('128', '256', '384', *sizes)], '128')
+            else:
+                add_choice(procedure, 'tile-size', 'Tile size', [(size, size) for size in sizes], '512')
+        elif name in NAFNET_MODELS:
+            models = NAFNET_MODELS[name][1]
+            add_choice(procedure, 'checkpoint', 'Model', models.items(), next(iter(models)))
+            add_choice(procedure, 'tile-size', 'Tile size',
+                       [(size, size) for size in ('512', '768', '1024', '2048', '4096')], '512')
+        elif name == BIREFNET_PROCEDURE:
             add_choice(procedure, 'checkpoint', 'Model',
                        [(key, values[0]) for key, values in BIREFNET_MODELS.items()], 'lite')
         elif name == 'python-fu-AIScale-Steppe':
@@ -547,7 +636,16 @@ class AIProcess(Gimp.PlugIn):
 
         #COMMON
         procedure.set_menu_label(info[name]["MenuLabel"])
-        if name in MASK_PROCEDURES:
+        if name in XRESTORMER_TASKS:
+            submenu, _ = XRESTORMER_TASKS[name]
+            procedure.add_menu_path(f"<Image>/Filters/AI Filters/{submenu}/")
+        elif name in NAFNET_MODELS:
+            submenu, _ = NAFNET_MODELS[name]
+            procedure.add_menu_path(f"<Image>/Filters/AI Filters/{submenu}/")
+        elif name == DACLIP_PROCEDURE:
+            for submenu in ('Denoise', 'Deblur', 'Derain', 'Dehaze'):
+                procedure.add_menu_path(f"<Image>/Filters/AI Filters/{submenu}/")
+        elif name in MASK_PROCEDURES:
             procedure.add_menu_path("<Image>/Filters/AI Filters/Remove Background/")
         elif "scale" in name.lower():
             procedure.add_menu_path("<Image>/Filters/AI Filters/Upscale/")
@@ -556,6 +654,12 @@ class AIProcess(Gimp.PlugIn):
         procedure.set_image_types("*")
         description = (f"Create an editable foreground layer mask with {info[name]['MenuLabel']}" if name in MASK_PROCEDURES
                        else "Change the size of the image content with AI algorithms")
+        if name in XRESTORMER_TASKS:
+            description = f"{XRESTORMER_TASKS[name][0]} an image using X-Restormer"
+        elif name in NAFNET_MODELS:
+            description = f"{NAFNET_MODELS[name][0]} an image using NAFNet"
+        elif name == DACLIP_PROCEDURE:
+            description = "Automatically detect and restore image degradation using DA-CLIP"
         procedure.set_documentation(description, globals()["__doc__"], name)
         procedure.set_attribution("Cedrick Collomb", "MIT License", "2025")
         
