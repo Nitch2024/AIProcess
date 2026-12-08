@@ -201,13 +201,13 @@ try {
     if ($XRestormer -or $XRestormerWeights -or $NAFNet -or $NAFNetWeights -or $DAClip -or $DAClipWeights) {
         $root = Join-Path $PSScriptRoot 'XRestormer'
         $models = Join-Path $root 'models'
-        Install-Runtime $root 'stable-diffusion.cpp-ir' 'v0.3.0-ir' 'stable-diffusion.cpp-ir-972d169-win-x64-vulkan' 30787510 '0af850ad73e21f46a1297218f055b34c7941971a2b31419dbbb173bbd2e01a2b' @('convert_xrestormer.py', 'convert_nafnet.py', 'convert_daclip.py', 'README.txt')
+        Install-Runtime $root 'stable-diffusion.cpp-ir' 'v0.4.0-ir' 'stable-diffusion.cpp-ir-ff00653-win-x64-vulkan' 30786654 '992cb33575a0ea27a311d8f212a76159637217ab14ef4bf188fa17babdd1a0d2' @('convert_xrestormer.py', 'convert_nafnet.py', 'convert_daclip.py', 'README.txt')
         New-Item -ItemType Directory -Force -Path $models | Out-Null
         if ($XRestormerWeights) {
             Import-ConvertedWeights $XRestormerWeights $models 'xrestormer' @('denoise', 'deblur', 'derain', 'dehaze', 'sr-x4')
         }
         if ($NAFNetWeights) {
-            Import-ConvertedWeights $NAFNetWeights $models 'nafnet' @('sidd-width32', 'sidd-width64', 'gopro-width32', 'gopro-width64', 'reds-width64')
+            Import-ConvertedWeights $NAFNetWeights $models 'nafnet' @('sidd-width32', 'sidd-width64', 'gopro-width32', 'gopro-width64', 'reds-width64', 'derain-small', 'derain', 'derain-large')
         }
         if ($DAClipWeights) {
             $source = Get-Item -LiteralPath $DAClipWeights

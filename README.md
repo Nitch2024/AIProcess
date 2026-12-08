@@ -15,7 +15,7 @@ Gimp 3.0 python plugin to run external local AI processing tools and filters
 - [BiRefNet](https://github.com/ZhengPeng7/BiRefNet) for background removal with seven selectable checkpoints, powered by [stable-diffusion.cpp-ben3](https://github.com/Nitch2024/stable-diffusion.cpp-ben3).
 
 - [X-Restormer](https://github.com/Andrew0613/X-Restormer) for 4× upscaling, denoising, deraining, dehazing, and deblurring. [Windows Vulkan runtime](https://github.com/Nitch2024/stable-diffusion.cpp-ir)
-- [NAFNet](https://github.com/megvii-research/NAFNet) for real camera noise and motion blur, with SIDD, GoPro, and REDS checkpoints.
+- [NAFNet](https://github.com/megvii-research/NAFNet) for camera noise, motion blur, and deraining, with SIDD, GoPro, REDS, and ClearView checkpoints.
 - [DA-CLIP](https://github.com/Algolzw/daclip-uir) for automatic restoration of multiple kinds of image degradation.
 
 # Install
@@ -88,7 +88,18 @@ For NAFNet, install the same runtime using `-NAFNet`. If you have converted chec
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install-upscalers.ps1 -NAFNet
 ```
 
-The installer includes `XRestormer/README.txt` with the official checkpoint downloads and `convert_nafnet.py` to convert them. Save converted files under `XRestormer/models`. Choose **NAFNet** under **Filters → AI Filters → Denoise** for SIDD or **Deblur** for GoPro and REDS.
+The installer includes `XRestormer/README.txt` with the official checkpoint downloads and `convert_nafnet.py` to convert them. Save converted files under `XRestormer/models`. Choose **NAFNet** under **Filters → AI Filters → Denoise** for SIDD, **Deblur** for GoPro and REDS, or **Derain** for ClearView.
+
+To install ClearView Small, Mid, and Large, open PowerShell in `XRestormer` and run the following after installing `torch` and `safetensors`. The converted checkpoints can also be imported with `-NAFNetWeights`.
+
+```powershell
+curl.exe -fL -o clearview-small.safetensors https://huggingface.co/dronefreak/clearview-derain-nafnet-small/resolve/main/model.safetensors
+curl.exe -fL -o clearview-mid.safetensors https://huggingface.co/dronefreak/clearview-derain-nafnet/resolve/main/model.safetensors
+curl.exe -fL -o clearview-large.safetensors https://huggingface.co/dronefreak/clearview-derain-nafnet-large/resolve/main/model.safetensors
+py .\convert_nafnet.py .\clearview-small.safetensors .\models\nafnet-derain-small.safetensors
+py .\convert_nafnet.py .\clearview-mid.safetensors .\models\nafnet-derain.safetensors
+py .\convert_nafnet.py .\clearview-large.safetensors .\models\nafnet-derain-large.safetensors
+```
 
 For DA-CLIP, install the shared IR runtime with `-DAClip`. If you already have a converted checkpoint, pass the safetensors file with `-DAClipWeights` to import it.
 

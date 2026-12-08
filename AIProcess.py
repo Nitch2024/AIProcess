@@ -31,6 +31,11 @@ XRESTORMER_TASKS = {
     'python-fu-AIDeblur-XRestormer': ('Deblur', 'deblur'),
 }
 NAFNET_MODELS = {
+    'python-fu-AIDerain-NAFNet': ('Derain', {
+        'derain': 'ClearView Mid',
+        'derain-small': 'ClearView Small',
+        'derain-large': 'ClearView Large',
+    }),
     'python-fu-AIDenoise-NAFNet': ('Denoise', {
         'sidd-width32': 'SIDD width 32',
         'sidd-width64': 'SIDD width 64',
