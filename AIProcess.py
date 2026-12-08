@@ -19,6 +19,7 @@ BEN3_PROCEDURE = 'python-fu-AIMask-BEN3'
 BIREFNET_PROCEDURE = 'python-fu-AIMask-BiRefNet'
 MASK_PROCEDURES = (BEN3_PROCEDURE, BIREFNET_PROCEDURE)
 VITMATTE_WEIGHTS = 'ViTMatte-small-composition-1k.safetensors'
+WAIFU2X_DENOISE = 'python-fu-AIDenoise-Waifu2x'
 DACLIP_PROCEDURE = 'python-fu-AIRestore-DAClip'
 DACLIP_WEIGHTS = 'models/daclip-uir.safetensors'
 XRESTORMER_UPSCALE = 'python-fu-AIScale-XRestormer'
@@ -60,7 +61,7 @@ info = {'python-fu-AIScale-RealSR': {'MenuLabel': 'RealSR', 'dir': "realsr-ncnn-
         BEN3_PROCEDURE: {'MenuLabel': 'BEN3', 'dir': 'BEN3', 'exe': 'sd-cli.exe'},
         BIREFNET_PROCEDURE: {'MenuLabel': 'BiRefNet', 'dir': 'BEN3', 'exe': 'sd-cli.exe'},
         'python-fu-AIDenoise-RealSR': {'MenuLabel': 'RealSR', 'dir': "realsr-ncnn-vulkan-20220728-windows", 'exe': "realsr-ncnn-vulkan.exe"},
-        'python-fu-AIDenoise-Waifu2x': {'MenuLabel': 'Waifu2x', 'dir': "waifu2x-ncnn-vulkan-20250504-windows", 'exe': "waifu2x-ncnn-vulkan.exe"},
+        WAIFU2X_DENOISE: {'MenuLabel': 'Waifu2x', 'dir': "waifu2x-ncnn-vulkan-20250504-windows", 'exe': "waifu2x-ncnn-vulkan.exe"},
         'python-fu-AIDenoise-RealCUGAN': {'MenuLabel': 'RealCUGAN', 'dir': "realcugan-ncnn-vulkan-20220728-windows", 'exe': "realcugan-ncnn-vulkan.exe"},
         'python-fu-AIDenoise-RealESRGAN': {'MenuLabel': 'RealESRGAN', 'dir': "realesrgan-ncnn-vulkan-v0.2.0-windows", 'exe': "realesrgan-ncnn-vulkan.exe"},
         'python-fu-AIDenoise-SRMD': {'MenuLabel': 'SRMD', 'dir': "srmd-ncnn-vulkan-20220728-windows", 'exe': "srmd-ncnn-vulkan.exe" }  }
@@ -486,7 +487,7 @@ def process_image(model, procedure, image, config, directory, arguments, tempora
         arguments += [ "-s", f"{config.get_property('scale')+2}" ] # CONVERT 0 TO 2 INTO 2 TO 4
     if config.find_property('waifu-scale') is not None:
         arguments.extend(['-s', config.get_property('waifu-scale')])
-    if model == 'python-fu-AIDenoise-Waifu2x':
+    if model == WAIFU2X_DENOISE:
         arguments += [ "-s", "1" ]
         
     progress = UpscaleProgress(info[model]['exe'] == 'sd-cli.exe')
@@ -613,7 +614,7 @@ class AIProcess(Gimp.PlugIn):
                                        0, 8, 4, GObject.ParamFlags.READWRITE)
         else:
             backend = name.rsplit('-', 1)[-1]
-            models = NCNN_MODELS.get(backend)
+            models = ('cunet',) if name == WAIFU2X_DENOISE else NCNN_MODELS.get(backend)
             if models:
                 add_choice(procedure, 'model', 'Model', [(key, key) for key in models], models[0])
             if backend in ('Waifu2x', 'RealCUGAN', 'SRMD'):
@@ -649,8 +650,9 @@ class AIProcess(Gimp.PlugIn):
             procedure.add_menu_path("<Image>/Filters/AI Filters/Remove Background/")
         elif "scale" in name.lower():
             procedure.add_menu_path("<Image>/Filters/AI Filters/Upscale/")
-        else:
+        elif name == WAIFU2X_DENOISE:
             procedure.add_menu_path("<Image>/Filters/AI Filters/Denoise/")
+        # Keep the older upscale-then-downscale procedures available to PDB callers.
         procedure.set_image_types("*")
         description = (f"Create an editable foreground layer mask with {info[name]['MenuLabel']}" if name in MASK_PROCEDURES
                        else "Change the size of the image content with AI algorithms")

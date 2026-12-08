@@ -109,7 +109,7 @@ Choose **DA-CLIP** under **Filters → AI Filters → Denoise**, **Deblur**, **D
 
 # Usage
 1. Open an image
-2. Go to **Filters → AI Filters → Upscale** and pick **Steppe x2**, **Kandinsky ImageSR 2.0**, or another upscaler. Denoisers are under **Filters → AI Filters → Denoise**.
+2. Go to **Filters → AI Filters → Upscale** and pick **Steppe x2**, **Kandinsky ImageSR 2.0**, or another upscaler. **Filters → AI Filters → Denoise** offers NAFNet, X-Restormer, DA-CLIP, and Waifu2x (CUnet at 1×).
 3. Choose a scale, then choose one of the installed models for that scale. Set any remaining options and click OK.
 
 For background masking, choose **Filters → AI Filters → Remove Background → BEN3** or **BiRefNet**. BiRefNet offers the installed checkpoints in a Model dropdown and uses the selected model’s inference resolution. Both filters process the visible composite and add a foreground layer with an editable mask. Hide the original layers to see the cutout on transparency.
